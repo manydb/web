@@ -11,6 +11,8 @@ export type SelectHandle = { open: () => void }
 
 const LIST = `${MENU} w-max min-w-[160px] max-w-[min(480px,calc(100vw-24px))] m-0`
 const ITEM = 'menu-item'
+const WELL = 'bg-canvas border-rule-2 font-normal hover:border-ink-3'
+const TAIL = 12 // the end of a long label that is never cut: long column names often differ only there
 const LONG = 20 // more options than this get the filter box
 
 type Props = {
@@ -21,11 +23,16 @@ type Props = {
   id?: string
   'aria-label'?: string
   title?: string
+  placeholder?: string // shown while nothing is chosen
   disabled?: boolean
+  // look: 'data' (the default) is a field that holds a value of the database, set in mono; 'choice' the same field for a choice of the
+  // interface (a format, an order), set in the sans face; 'bar' a soft button in a toolbar (the default where the border is made transparent)
+  look?: 'data' | 'choice' | 'bar'
   ref?: Ref<SelectHandle>
 }
 
-export function Select({ value, options, onChange, className = '', id, title, disabled, ref, ...a }: Props) {
+export function Select({ value, options, onChange, className = '', id, title, disabled, placeholder, look, ref, ...a }: Props) {
+  const as = look ?? (className.includes('border-transparent') ? 'bar' : 'data'), face = as === 'data' ? 'font-mono text-small' : as === 'choice' ? 'font-sans' : ''
   const [at, setAt] = useState<CSSProperties | null>(null) // null = closed
   const [btn, setBtn] = useState<HTMLButtonElement | null>(null)
   const [q, setQ] = useState('')
@@ -33,7 +40,7 @@ export function Select({ value, options, onChange, className = '', id, title, di
   const open = () => {
     const r = btn?.getBoundingClientRect(); if (!r) return
     setQ('')
-    setAt(place(r, { width: 160, height: Math.min(320, 26 * options.length + 12) + (long ? 34 : 0) }))
+    setAt(place(r, { width: 160, height: Math.min(320, 28 * options.length + 10) + (long ? 36 : 0) }))
   }
   useImperativeHandle(ref, () => ({ open }))
   const opts = options.map((o) => (typeof o === 'string' ? { value: o, label: o } : o))
@@ -68,18 +75,20 @@ export function Select({ value, options, onChange, className = '', id, title, di
   }
   return (
     <>
-      <button ref={setBtn} id={id} type="button" className={`inline-flex items-center gap-1.5 px-2 ${className}`} onClick={() => (at ? close() : open())} aria-haspopup="menu" aria-expanded={!!at} disabled={disabled} aria-label={a['aria-label']} title={title}>
-        <span className="flex-1 min-w-0 truncate text-left">{cur?.label ?? value}</span><Icon n="caret" size={12} className="opacity-70" />
+      <button ref={setBtn} id={id} type="button" className={`inline-flex items-center gap-1.5 px-2 ${as === 'bar' ? 'bg-soft hover:bg-soft-2' : WELL} ${face} ${className}`} onClick={() => (at ? close() : open())} aria-haspopup="menu" aria-expanded={!!at} disabled={disabled} aria-label={a['aria-label']} title={title ?? (cur && cur.label.length > TAIL * 2 ? cur.label : undefined)}>
+        {cur && cur.label.length > TAIL * 2
+          ? <span className="flex-1 min-w-0 flex whitespace-pre text-left overflow-hidden"><span className="truncate">{cur.label.slice(0, -TAIL)}</span><span className="flex-none">{cur.label.slice(-TAIL)}</span></span>
+          : <span className="flex-1 min-w-0 truncate text-left">{cur?.label ?? (value || <span className="text-ink-2">{placeholder}</span>)}</span>}<Icon n="caret" size={12} className="text-ink-3" />
       </button>
       {at && (
         <Layer onClose={close}>
           <div className={LIST} style={at} role="menu" aria-label={a['aria-label']} onKeyDown={onKey}>
-            {long && <div className="sticky -top-1.5 z-[1] -mx-1.5 -mt-1.5 mb-1 bg-panel p-1.5 pb-1"><input type="search" className="w-full" placeholder="Filter" aria-label="Filter" value={q} onChange={(e) => setQ(e.target.value)} autoFocus /></div>}
-            {long && !shown.length && <div className="px-2 py-1 text-ink-3">Nothing matches “{q.trim()}”</div>}
-            {!long && !opts.length && <div className="px-2 py-1 text-ink-3">No options</div>}
+            {long && <div className="sticky -top-1 z-[1] -mx-1 -mt-1 mb-0.5 bg-panel p-1"><input type="search" className="w-full font-sans" placeholder="Filter" aria-label="Filter" value={q} onChange={(e) => setQ(e.target.value)} autoFocus /></div>}
+            {long && !shown.length && <div className="px-2 py-1 text-ink-2">Nothing matches “{q.trim()}”</div>}
+            {!long && !opts.length && <div className="px-2 py-1 text-ink-2">No options</div>}
             {shown.map((o, i) => (
-              <button key={o.value} type="button" role="menuitemradio" aria-checked={o.value === value} autoFocus={!long && (o.value === value || (!cur && i === 0))} ref={long && !t && o.value === value ? (el) => el?.scrollIntoView({ block: 'center' }) : undefined} className={`${ITEM} ${o.value === value ? 'btn-on' : ''}`} onClick={() => pick(o.value)}>
-                <span className={`w-3 flex-none text-[10px] ${o.value === value ? 'text-accent' : 'opacity-0'}`} aria-hidden>●</span><span className="flex-1 min-w-0 truncate">{o.label}</span>
+              <button key={o.value} type="button" role="menuitemradio" aria-checked={o.value === value} autoFocus={!long && (o.value === value || (!cur && i === 0))} ref={long && !t && o.value === value ? (el) => el?.scrollIntoView({ block: 'center' }) : undefined} className={`${ITEM} ${face} ${o.value === value ? 'btn-on' : ''}`} onClick={() => pick(o.value)}>
+                <span className={`w-3 flex-none text-caption ${o.value === value ? 'text-accent-ink' : 'opacity-0'}`} aria-hidden>●</span><span className="flex-1 min-w-0 whitespace-normal [overflow-wrap:anywhere]">{o.label}</span>
               </button>
             ))}
           </div>

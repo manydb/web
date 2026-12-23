@@ -5,35 +5,41 @@
 /* The two dim inks are text colours, not decoration: NULL markers, row numbers, hints and SQL comments are set in
    them, so both keep about 4.5:1 against the canvas and the panel in either theme (ink-3 leans blue, ink-2 neutral).
    Tailwind entry point. Components carry utility classes; this file only holds the palette (the
-   terminal UI's Tokyo-Night colours), element defaults, and the few shared utilities below.
-   The connection's own colour is the only accent: the workspace sets --accent inline. */
+   terminal UI's Tokyo-Night colours), the scales built on it, element defaults, and the few shared utilities below.
+   The connection's own colour is the only accent: the workspace sets --accent inline. Text in that colour uses --accent-ink:
+   a picked colour can be any, so the workspace mixes it with --ink (--accent-share of it) until it can be read. */
 :root, [data-theme='dark'] {
   --canvas: #16161e; --panel: #1a1b26; --raised: #24283b; --rule: #2a2f45; --rule-2: #3b4261;
-  --ink: #c0caf5; --ink-2: #8c94a8; --ink-3: #7780a6;
+  --ink: #c0caf5; --ink-2: #8c94a8; --ink-3: #7d86ac;
   --edit: #e0af68; --del: #f7768e; --new: #9ece6a;
-  --accent: #7aa2f7; --on-accent: #1a1b26;
-  --syn-keyword: #bb9af7; --syn-string: #9ece6a; --syn-number: #ff9e64; --syn-comment: #7780a6; --syn-fn: #7dcfff; --syn-type: #2ac3de;
-  --backdrop: rgba(0, 0, 0, .6); --shadow: 0 20px 60px rgba(0, 0, 0, .55);
+  --accent: #7aa2f7; --accent-ink: var(--accent); --accent-share: 50%; --on-accent: #1a1b26; --on-edit: #16161e;
+  --syn-keyword: #bb9af7; --syn-string: #9ece6a; --syn-number: #ff9e64; --syn-comment: #7d86ac; --syn-fn: #7dcfff; --syn-type: #2ac3de;
+  /* the colours a connection, a tag or a sidebar item can be given (utils/theme.ts: PRESETS), as this theme draws them */
+  --c-red: #f7768e; --c-orange: #ff9e64; --c-amber: #e0af68; --c-green: #9ece6a; --c-teal: #73daca; --c-cyan: #7dcfff; --c-blue: #7aa2f7; --c-purple: #bb9af7; --c-pink: #f5a3c7; --c-grey: #a9b1d6;
+  --backdrop: rgba(8, 8, 14, .62); --shadow: 0 14px 36px -10px rgba(0, 0, 0, .6), 0 2px 6px rgba(0, 0, 0, .3);
   color-scheme: dark;
 }
 @media (prefers-color-scheme: light) {
   :root:not([data-theme='dark']) {
     --canvas: #eceff8; --panel: #f6f7fc; --raised: #dfe3f0; --rule: #cfd4e6; --rule-2: #b8bdd1;
-    --ink: #2c3250; --ink-2: #5a5f76; --ink-3: #6b7088;
-    --edit: #a8680a; --del: #c4264a; --new: #3a7d0a;
-    --accent: #2e5cb8; --on-accent: #ffffff;
-    --syn-keyword: #7847bd; --syn-string: #3a7d0a; --syn-number: #b15c00; --syn-comment: #6b7088; --syn-fn: #006a83; --syn-type: #0f7b8c;
-    --backdrop: rgba(30, 34, 50, .4); --shadow: 0 20px 60px rgba(30, 34, 50, .25);
+    --ink: #2c3250; --ink-2: #555a70; --ink-3: #5f647b;
+    --edit: #855106; --del: #b01e42; --new: #2f6b08;
+    --accent: #2e5cb8; --accent-ink: var(--accent); --accent-share: 35%; --on-accent: #ffffff; --on-edit: #ffffff;
+    --syn-keyword: #7847bd; --syn-string: #2f6b08; --syn-number: #964e00; --syn-comment: #5f647b; --syn-fn: #006a83; --syn-type: #0f7b8c;
+    /* the same names on a light ground: dark enough to read as text and to carry white text (4.5:1 both ways) */
+    --c-red: #c4264a; --c-orange: #b34d0a; --c-amber: #8f5c06; --c-green: #347309; --c-teal: #0d7a68; --c-cyan: #0a6f8a; --c-blue: #2e5cb8; --c-purple: #6f44c2; --c-pink: #b3306e; --c-grey: #5a5f76;
+    --backdrop: rgba(30, 34, 50, .4); --shadow: 0 14px 36px -10px rgba(30, 34, 50, .25), 0 2px 6px rgba(30, 34, 50, .08);
     color-scheme: light;
   }
 }
 [data-theme='light'] {
   --canvas: #eceff8; --panel: #f6f7fc; --raised: #dfe3f0; --rule: #cfd4e6; --rule-2: #b8bdd1;
-  --ink: #2c3250; --ink-2: #5a5f76; --ink-3: #6b7088;
-  --edit: #a8680a; --del: #c4264a; --new: #3a7d0a;
-  --accent: #2e5cb8; --on-accent: #ffffff;
-  --syn-keyword: #7847bd; --syn-string: #3a7d0a; --syn-number: #b15c00; --syn-comment: #6b7088; --syn-fn: #006a83; --syn-type: #0f7b8c;
-  --backdrop: rgba(30, 34, 50, .4); --shadow: 0 20px 60px rgba(30, 34, 50, .25);
+  --ink: #2c3250; --ink-2: #555a70; --ink-3: #5f647b;
+  --edit: #855106; --del: #b01e42; --new: #2f6b08;
+  --accent: #2e5cb8; --accent-ink: var(--accent); --accent-share: 35%; --on-accent: #ffffff; --on-edit: #ffffff;
+  --syn-keyword: #7847bd; --syn-string: #2f6b08; --syn-number: #964e00; --syn-comment: #5f647b; --syn-fn: #006a83; --syn-type: #0f7b8c;
+  --c-red: #c4264a; --c-orange: #b34d0a; --c-amber: #8f5c06; --c-green: #347309; --c-teal: #0d7a68; --c-cyan: #0a6f8a; --c-blue: #2e5cb8; --c-purple: #6f44c2; --c-pink: #b3306e; --c-grey: #5a5f76;
+  --backdrop: rgba(30, 34, 50, .4); --shadow: 0 14px 36px -10px rgba(30, 34, 50, .25), 0 2px 6px rgba(30, 34, 50, .08);
   color-scheme: light;
 }
 
@@ -44,22 +50,39 @@
   --color-rule: var(--rule); --color-rule-2: var(--rule-2);
   --color-ink: var(--ink); --color-ink-2: var(--ink-2); --color-ink-3: var(--ink-3);
   --color-edit: var(--edit); --color-del: var(--del); --color-new: var(--new);
-  --color-accent: var(--accent); --color-on-accent: var(--on-accent);
+  --color-accent: var(--accent); --color-accent-ink: var(--accent-ink); --color-on-accent: var(--on-accent); --color-on-edit: var(--on-edit);
   --color-syn-keyword: var(--syn-keyword); --color-syn-string: var(--syn-string); --color-syn-number: var(--syn-number); --color-syn-comment: var(--syn-comment); --color-syn-fn: var(--syn-fn);
   --color-backdrop: var(--backdrop); --color-transparent: transparent; --color-current: currentColor;
+  /* the steps in between are mixed from the theme's own ink, rule and accent, so every theme has them:
+     hover (a row or a quiet button under the pointer), soft (a button at rest), soft-2 (the same pressed, on, or hovered),
+     tint (the selected row or item), tint-2 (the focused cell), hair (the lines inside a grid) */
+  --color-hover: color-mix(in srgb, var(--ink) 6%, transparent);
+  --color-soft: color-mix(in srgb, var(--ink) 8%, transparent);
+  --color-soft-2: color-mix(in srgb, var(--ink) 14%, transparent);
+  --color-tint: color-mix(in srgb, var(--accent) 13%, transparent);
+  --color-tint-2: color-mix(in srgb, var(--accent) 24%, transparent);
+  --color-hair: color-mix(in srgb, var(--rule) 72%, transparent);
   --font-sans: 'Bricolage Grotesque Variable', 'Bricolage Grotesque', system-ui, sans-serif;
   --font-mono: 'Martian Mono Variable', 'Martian Mono', ui-monospace, Menlo, Consolas, monospace;
+  /* the six sizes, each a multiple of the [web] font_size setting (--fs, 13px unless set): 11, 12, 13, 15, 18 and 28 */
+  --text-caption: calc(var(--fs, 13px) * 0.846);
+  --text-small: calc(var(--fs, 13px) * 0.923);
+  --text-body: var(--fs, 13px);
+  --text-title: calc(var(--fs, 13px) * 1.154);
+  --text-heading: calc(var(--fs, 13px) * 1.385);
+  --text-display: calc(var(--fs, 13px) * 2.154);
   --shadow-pop: var(--shadow);
   --animate-blink: blink 1.1s steps(1) infinite;
   --animate-slide: slide 1s linear infinite;
-  --animate-rise: rise .14s ease-out;
-  --animate-fade: fade .12s ease-out;
-  --animate-pop: pop .14s ease-out;
+  /* a dialog comes from 0.98, a menu from 0.97 and from its opener (Layer sets the origin); both leave at once */
+  --animate-rise: rise .2s cubic-bezier(.22, 1, .36, 1);
+  --animate-fade: fade .15s ease-out;
+  --animate-pop: pop .15s cubic-bezier(.22, 1, .36, 1);
   @keyframes blink { 50% { opacity: 0; } }
   @keyframes fade { from { opacity: 0; } }
-  @keyframes pop { from { transform: translateY(6px) scale(.985); opacity: 0; } }
+  @keyframes pop { from { scale: .97; opacity: 0; } }
   @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
-  @keyframes rise { from { transform: translateY(8px); opacity: 0; } }
+  @keyframes rise { from { scale: .98; opacity: 0; } }
 }
 
 @layer base {
@@ -70,37 +93,46 @@
   ::-webkit-scrollbar-corner { background: transparent; }
   ::selection { background: color-mix(in srgb, var(--accent) 28%, transparent); }
   html, body, #root { height: 100%; }
-  body { background: var(--window-bg, var(--canvas)); color: var(--ink); font: 400 var(--fs, 13px)/var(--lh, 1.45) var(--font-sans); font-optical-sizing: auto; -webkit-font-smoothing: antialiased; }
+  /* the interface speaks in the sans face; what comes from the database (and what goes to it) is mono: see font-mono */
+  body { background: var(--window-bg, var(--canvas)); color: var(--ink); font: 400 var(--fs, 13px)/var(--lh, 1.45) var(--font-sans); font-optical-sizing: auto; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
   button, input, select, textarea { font: inherit; color: inherit; }
   :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-  h1, h2, h3, h4 { font-weight: 500; letter-spacing: -.01em; }
-  button { background: transparent; border: 1px solid var(--rule-2); border-radius: 2px; padding: 3px 10px; cursor: pointer; line-height: 20px; color: var(--ink); font-family: var(--font-mono); font-stretch: 80%; white-space: nowrap; user-select: none; transition: background-color .1s, border-color .1s, color .1s, opacity .1s; }
-  button:hover:not(:disabled) { background: var(--raised); border-color: var(--ink-3); }
-  button:active:not(:disabled) { background: color-mix(in srgb, var(--raised) 70%, var(--rule-2)); }
-  button:disabled { opacity: .4; cursor: default; }
-  @media (prefers-reduced-motion: reduce) { button { transition: none; } }
-  input, select, textarea { background: var(--canvas); border: 1px solid var(--rule-2); border-radius: 2px; padding: 3px 8px; line-height: 20px; font-family: var(--font-mono); font-stretch: 80%; transition: border-color .1s; }
-  input:hover:not(:disabled):not(:focus-visible), textarea:hover:not(:disabled):not(:focus-visible) { border-color: var(--ink-3); }
+  h1, h2, h3, h4 { font-weight: 600; letter-spacing: -.01em; }
+  /* a button at rest is a soft fill with no outline; one button a view is btn-primary. 28px tall: a 20px line, 3px above and below, a 1px edge
+     that only forced-colours mode draws */
+  button { background: color-mix(in srgb, var(--ink) 8%, transparent); border: 1px solid transparent; border-radius: 6px; padding: 3px 10px; cursor: pointer; line-height: 20px; color: var(--ink); font-weight: 500; white-space: nowrap; user-select: none; transition: background-color .12s, color .12s, opacity .12s, scale .12s cubic-bezier(.22, 1, .36, 1); }
+  button:disabled { opacity: .42; cursor: default; }
+  /* a press is felt: the button gives by 3%. Rows that happen to be buttons (menu items, tabs, tree items, options) stay still */
+  button:active:not(:disabled, .menu-item, .btn-still, [role^='menuitem'], [role='tab'], [role='option'], [role='treeitem'], [role='switch'], [role='columnheader']) { scale: .97; }
+  @media (hover: hover) { button:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 14%, transparent); } }
+  @media (prefers-reduced-motion: reduce) { button { transition: none; } button:active:not(:disabled) { scale: 1; } }
+  /* a field is a well: the canvas colour inside a hairline, and mono, because what is typed there goes to the database */
+  input, select, textarea { background: var(--canvas); border: 1px solid var(--rule-2); border-radius: 6px; padding: 3px 8px; line-height: 20px; font-family: var(--font-mono); font-stretch: 80%; font-size: calc(var(--fs, 13px) * 0.923); transition: border-color .12s; }
+  @media (hover: hover) { input:hover:not(:disabled):not(:focus-visible), textarea:hover:not(:disabled):not(:focus-visible) { border-color: var(--ink-3); } }
   input:disabled, textarea:disabled { opacity: .5; cursor: not-allowed; }
   input[type='number'] { font-variant-numeric: tabular-nums; }
   input[type='file'] { padding: 2px 6px; }
-  input[type='file']::file-selector-button { font: inherit; color: var(--ink); background: transparent; border: 1px solid var(--rule-2); border-radius: 2px; padding: 1px 8px; margin-right: 8px; cursor: pointer; }
-  input[type='file']::file-selector-button:hover { background: var(--raised); }
-  input:focus-visible, select:focus-visible, textarea:focus-visible { outline-color: var(--ink); outline-offset: 0; border-color: transparent; }
-  input[type='checkbox'] { accent-color: var(--accent); }
-  input::placeholder { color: var(--ink-3); }
-  kbd { font: 400 11.5px var(--font-mono); font-stretch: 80%; padding: 1px 6px; border: 1px solid var(--rule-2); border-radius: 2px; color: var(--ink); background: var(--canvas); white-space: nowrap; }
+  input[type='file']::file-selector-button { font: 500 calc(var(--fs, 13px) * 0.923)/20px var(--font-sans); color: var(--ink); background: color-mix(in srgb, var(--ink) 8%, transparent); border: 0; border-radius: 4px; padding: 1px 8px; margin-right: 8px; cursor: pointer; }
+  /* a field's focus ring is ink, not the accent: a red connection must never read as an error */
+  input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 3px solid color-mix(in srgb, var(--ink) 22%, transparent); outline-offset: 0; border-color: var(--ink); }
+  input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); }
+  input[type='checkbox']:focus-visible, input[type='radio']:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
+  input::placeholder, textarea::placeholder { color: var(--ink-3); opacity: 1; }
+  kbd { font: 500 calc(var(--fs, 13px) * 0.846)/1 var(--font-mono); font-stretch: 80%; padding: 3px 5px; border: 1px solid var(--rule-2); border-radius: 4px; color: var(--ink-2); background: var(--panel); white-space: nowrap; }
   pre, code { font-family: var(--font-mono); font-stretch: 80%; font-variant-numeric: tabular-nums; }
   /* CodeMirror draws its own DOM; these are the only hooks into it */
   .cm-editor, .cm-gutters { background: var(--editor-bg, var(--canvas)) !important; }
   .cm-editor { font-size: calc(var(--fs, 13px) - 0.5px); font-family: var(--font-mono); font-stretch: 80%; }
-  .cm-gutters { border-right: 1px solid var(--rule) !important; color: var(--ink-3) !important; }
-  .cm-activeLine, .cm-activeLineGutter { background: var(--panel) !important; }
-  .cm-tooltip { font-family: var(--font-mono); font-size: 12px; }
-  .cm-tooltip.cm-tooltip-autocomplete { background: var(--panel) !important; border: 1px solid var(--rule-2) !important; border-radius: 2px; box-shadow: var(--shadow); }
-  .cm-tooltip-autocomplete ul li[aria-selected] { background: var(--raised) !important; color: var(--ink) !important; }
-  .cm-panels { background: var(--panel) !important; color: var(--ink) !important; border-color: var(--rule) !important; font-family: var(--font-mono); font-stretch: 80%; font-size: 12px; }
-  .cm-panels input, .cm-panels button { font-size: 12px; }
+  .cm-gutters { border-right: 1px solid color-mix(in srgb, var(--rule) 72%, transparent) !important; color: var(--ink-3) !important; }
+  .cm-lineNumbers .cm-gutterElement { font-size: calc(var(--fs, 13px) * 0.846); }
+  /* see-through: CodeMirror draws the selection behind the lines, and every line of a block selection is an active line */
+  .cm-activeLine, .cm-activeLineGutter { background: color-mix(in srgb, var(--ink) 5%, transparent) !important; }
+  .cm-tooltip { font-family: var(--font-mono); font-size: calc(var(--fs, 13px) * 0.923); }
+  .cm-tooltip.cm-tooltip-autocomplete { background: var(--panel) !important; border: 1px solid var(--rule-2) !important; border-radius: 8px; box-shadow: var(--shadow); padding: 4px; }
+  .cm-tooltip-autocomplete ul li { border-radius: 4px; }
+  .cm-tooltip-autocomplete ul li[aria-selected] { background: color-mix(in srgb, var(--ink) 14%, transparent) !important; color: var(--ink) !important; }
+  .cm-panels { background: var(--panel) !important; color: var(--ink) !important; border-color: var(--rule) !important; font-family: var(--font-sans); font-size: calc(var(--fs, 13px) * 0.923); }
+  .cm-panels input, .cm-panels button { font-size: calc(var(--fs, 13px) * 0.923); }
   .cm-panel.cm-search label { margin-right: 8px; }
   .cm-searchMatch { background: color-mix(in srgb, var(--edit) 35%, transparent) !important; }
   .cm-searchMatch-selected { background: color-mix(in srgb, var(--edit) 60%, transparent) !important; }
@@ -108,38 +140,53 @@
   .cm-editor.cm-focused .cm-selectionBackground { background: color-mix(in srgb, var(--accent) 34%, transparent) !important; }
   .cm-cursor { border-left-color: var(--ink) !important; }
   .cm-editor.cm-focused { outline: none !important; }
-  .cm-foldPlaceholder { background: var(--raised) !important; border-color: var(--rule-2) !important; color: var(--ink-2) !important; }
+  .cm-foldPlaceholder { background: color-mix(in srgb, var(--ink) 8%, transparent) !important; border-color: transparent !important; color: var(--ink-2) !important; }
 }
 
-/* the data face: Martian Mono on its narrow width axis, tabular digits */
+/* the data face: Martian Mono on its narrow width axis, tabular digits. For names, values, SQL and addresses; labels stay in the sans face */
 @utility font-mono { font-family: var(--font-mono); font-stretch: 80%; font-variant-numeric: tabular-nums; }
-/* button variants, shared by every screen */
-@utility btn-primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; &:hover:not(:disabled) { background: var(--accent); border-color: var(--accent); filter: brightness(1.1); } }
-@utility btn-ghost { border-color: transparent; padding: 1px 6px; color: var(--ink-2); &:hover:not(:disabled) { color: var(--ink); background: var(--raised); border-color: var(--ink-3); } }
-@utility btn-danger { color: var(--del); }
-@utility btn-on { background: var(--raised); color: var(--ink); }
-/* a floating panel: popovers, the key hint sheet, dialogs */
-@utility popover { background: var(--panel); border: 1px solid var(--rule-2); border-radius: 2px; box-shadow: var(--shadow); }
+/* button variants, shared by every screen. A view has one btn-primary: it wears the connection's colour */
+@utility btn-primary { background: var(--accent); color: var(--on-accent); font-weight: 600; @media (hover: hover) { &:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 88%, var(--ink)); } } }
+/* a quiet button: no fill until the pointer is on it. 24px tall, for bars and rows where a filled one would shout */
+@utility btn-ghost { background: transparent; padding: 1px 6px; color: var(--ink-2); @media (hover: hover) { &:hover:not(:disabled) { color: var(--ink); background: color-mix(in srgb, var(--ink) 8%, transparent); } } }
+/* a destructive action: coral, also under the pointer (a quiet button would turn it to ink there), where its fill is coral too */
+@utility btn-danger { color: var(--del); @media (hover: hover) { &:is(.btn-ghost):hover:not(:disabled) { color: var(--del); background: color-mix(in srgb, var(--del) 12%, transparent); } } }
+/* a button that is on: a pressed toggle, the open panel's opener */
+@utility btn-on { background: color-mix(in srgb, var(--ink) 14%, transparent); color: var(--ink); }
+/* a button that must not give when pressed (a large row, a drag handle) */
+@utility btn-still { &:active:not(:disabled) { scale: 1; } }
+/* a floating panel: popovers, the key hint sheet, dialogs. The only place a shadow is drawn */
+@utility popover { background: var(--panel); border: 1px solid var(--rule-2); border-radius: 8px; box-shadow: var(--shadow); }
 /* one line of a popover menu: the connection switcher, Select, the tab and object menus */
-@utility menu-item { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; border-color: transparent; padding: 3px 8px; &:hover:not(:disabled) { border-color: transparent; background: var(--raised); } &:focus-visible { outline-offset: -2px; } }
+@utility menu-item { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; background: transparent; border-color: transparent; border-radius: 4px; padding: 3px 8px; font-weight: 400; @media (hover: hover) { &:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 14%, transparent); } } &:focus-visible { outline-offset: -2px; background: color-mix(in srgb, var(--ink) 14%, transparent); } }
 /* a hairline label: safe-mode level, read only, tags */
-@utility chip { display: inline-flex; align-items: center; gap: 4px; padding: 0 7px; border: 1px solid var(--rule-2); border-radius: 2px; font-family: var(--font-mono); font-stretch: 80%; font-size: 11.5px; line-height: 18px; color: var(--ink-2); white-space: nowrap; }
+@utility chip { display: inline-flex; align-items: center; gap: 4px; padding: 0 7px; border: 1px solid var(--rule-2); border-radius: 4px; font-size: calc(var(--fs, 13px) * 0.846); font-weight: 500; line-height: 18px; color: var(--ink-2); white-space: nowrap; }
 /* an icon-only button: the icon centred in a square. Its height is a text button's (the 14px icon gets 3px above and
-   below to fill the 20px line), so it lines up with the buttons beside it: 28px bordered, 24px as a ghost. As a ghost it
+   below to fill the 20px line), so it lines up with the buttons beside it: 28px filled, 24px as a ghost. As a ghost it
    outranks btn-ghost's 6px side padding (:is counts the class), or the icon sits 2px right of the box's centre. */
 @utility btn-icon { display: inline-grid; place-items: center; width: 28px; padding-inline: 0; font-size: 15px; line-height: 20px; & > svg { margin-block: 3px; } &:is(.btn-ghost) { width: 24px; padding-inline: 0; } }
 /* a row of controls with a hairline under it */
-@utility toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--rule); font-family: var(--font-mono); font-stretch: 80%; }
+@utility toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--rule); &:has(> .tool-group) { column-gap: 16px; @media (width < 760px) { column-gap: 6px; } } }
+
+/* the related controls of a toolbar: they stay together when the row wraps, and the space between two groups is wider
+   than the space inside one. A toolbar with groups holds nothing else but groups and a spacer. At phone width the
+   groups dissolve, or each would take lines of its own and leave no room for the rows. */
+@utility tool-group { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; @media (width < 760px) { display: contents; } }
+/* a choice between a few views of one thing (Text or Hex, bar, line or pie): the buttons share a soft tray, and the one
+   that is on (aria-pressed, aria-selected or btn-on) lifts out of it */
+@utility seg { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border-radius: 8px; background: color-mix(in srgb, var(--ink) 8%, transparent); & > button { background: transparent; padding: 1px 8px; color: var(--ink-2); } & > button:is([aria-pressed='true'], [aria-selected='true'], [aria-checked='true'], .btn-on) { background: var(--panel); color: var(--ink); box-shadow: 0 0 0 1px var(--rule-2); } }
 
 /* theme surfaces. The grid keys apply only when the theme sets them (theme.ts adds the attribute).
-   shortcut: the selected-cell tint is found by its class text, because Grid.tsx builds it with a Tailwind arbitrary value; a data attribute on the cell is the upgrade. */
+   A selected cell carries data-selected; the class match is for the cells of before that attribute. */
 html[data-grid-line] [role='grid'] { --rule: var(--grid-line); }
-html[data-cell-selection] [role='grid'] [role='gridcell'][class*='accent)_12%'] { background-color: var(--cell-selection) !important; }
-html[data-cell-selection] [role='grid'] [role='gridcell'][class*='accent)_12%'], html[data-cell-selection] [role='grid'] [role='gridcell'][class*='accent)_12%'] * { color: var(--cell-selection-fg, inherit) !important; }
+html[data-cell-selection] [role='grid'] [role='gridcell'][data-selected] { background-color: var(--cell-selection) !important; }
+html[data-cell-selection] [role='grid'] [role='gridcell'][data-selected], html[data-cell-selection] [role='grid'] [role='gridcell'][data-selected] * { color: var(--cell-selection-fg, inherit) !important; }
 /* [web] auto_hide_scrollbars: thin bars show only while the pointer is over the scroller */
 html.scrollbars-auto * { scrollbar-color: transparent transparent; }
 html.scrollbars-auto *:hover { scrollbar-color: var(--rule-2) transparent; }
 html.scrollbars-auto ::-webkit-scrollbar-thumb { background-color: transparent; }
 html.scrollbars-auto *:hover::-webkit-scrollbar-thumb { background-color: var(--rule-2); }
+/* a change of theme repaints at once: no colour may cross-fade through the other theme (theme.ts sets the attribute for a frame) */
+html[data-theme-switch] *, html[data-theme-switch] ::before, html[data-theme-switch] ::after { transition: none !important; }
 /* reduced motion: the loading bars keep their meaning without sliding */
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; } }

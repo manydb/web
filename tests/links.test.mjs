@@ -1,7 +1,7 @@
 // Run: node --test tests/m15_links.test.mjs
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { linkWithToken, tableLink, queryLink, parseFilter, forThisTab, handoffPut, handoffTake, HANDOFF_KEY } from '../src/utils/links.ts'
+import { linkWithToken, tableLink, queryLink, parseFilter, forThisTab, handoffPut, handoffTake, HANDOFF_KEY, refOfKey } from '../src/utils/links.ts'
 
 test('withToken adds the fragment and keeps an existing one', () => {
   assert.equal(linkWithToken('/s/a', 'T'), '/s/a#token=T')
@@ -12,10 +12,10 @@ test('withToken adds the fragment and keeps an existing one', () => {
 })
 
 test('deep links', () => {
-  assert.equal(tableLink('s1', 'public', 'users'), '/s/s1/t/public/users')
-  assert.equal(tableLink('s1', '', 'my table'), '/s/s1/t/-/my%20table')
+  assert.equal(tableLink('s1', 'public', 'users', ''), '/s/s1/t/public/users')
+  assert.equal(tableLink('s1', '', 'my table', 'my db'), '/s/s1/t/-/my%20table?db=my%20db')
   const f = { Filters: [{ Column: 'id', Op: '=', Value: '1', Enabled: true }], Or: false }
-  assert.deepEqual(parseFilter(new URL('http://x' + tableLink('s1', 'p', 't', f)).searchParams.get('filter')), f)
+  assert.deepEqual(parseFilter(new URL('http://x' + tableLink('s1', 'p', 't', 'a&b', f)).searchParams.get('filter')), f)
   assert.equal(queryLink('s1', 'reports/daily sales.sql'), '/s/s1/q/reports/daily%20sales.sql')
 })
 
@@ -46,4 +46,12 @@ test('WU-5: the token is handed over once, through storage, and expires', () => 
   assert.equal(handoffTake(s, 1000 + 20_000), '', 'stale entry ignored')
   const bad = store(); bad.setItem(HANDOFF_KEY, '{nope')
   assert.equal(handoffTake(bad), '')
+})
+
+test('#42: a stored name is read back with the schema it was made from', () => {
+  assert.deepEqual(refOfKey('my.app.x', ['my', 'my.app', 'public']), { Schema: 'my.app', Name: 'x' })
+  assert.deepEqual(refOfKey('public.a.b', ['public']), { Schema: 'public', Name: 'a.b' })
+  assert.deepEqual(refOfKey('gone.x', ['public']), { Schema: 'gone', Name: 'x' }) // not a known schema: the first dot
+  assert.deepEqual(refOfKey('.a.b', []), { Schema: '', Name: 'a.b' }) // an engine without schemas
+  assert.deepEqual(refOfKey('.a.b', ['']), { Schema: '', Name: 'a.b' })
 })

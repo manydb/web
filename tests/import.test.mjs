@@ -16,6 +16,16 @@ test('autoMap', () => {
   assert.deepEqual(autoMap(['a'], [], 'both', true), { a: 'a' })
 })
 
+test('a document engine keeps every field of the file under its own name', () => {
+  const doc = src.match(/export function docMap[\s\S]*?\n}\n/)[0].replace('export function docMap(file: string[]): Record<string, string>', 'function docMap(file)')
+  const docMap = new Function(doc + '; return docMap')()
+  assert.deepEqual(docMap(['_id', 'Name', 'zip']), { _id: '_id', Name: 'Name', zip: 'zip' }) // the collection shows _id and name only
+  assert.match(src, /documents \? docMap\(prev\.columns\) : autoMap\(/)
+  assert.match(src, /documents && !tcols\.includes\(c\) \? \[c, \.\.\.tcols\]/) // the new field is one of the choices
+  assert.match(src, /!noKey && <label[^>]*><input type="checkbox" checked=\{create\}/) // DynamoDB cannot create a table without its key
+  assert.match(src, /documents = !!info\.data && documentJSON\(info\.data\.caps\)/) // of the connection imported into, which a board may take from elsewhere
+})
+
 const dialog = (f) => readFileSync(new URL('../src/components/' + f, import.meta.url), 'utf8')
 
 test('P2-48/59: the import dialog sends NULL as, Empty is NULL, Keep formula apostrophe to preview and import', () => {

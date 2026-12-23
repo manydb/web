@@ -5,15 +5,19 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, api, type Meta } from '../../utils/api'
 import { Dialog } from '../shell/Dialogs'
 import { Select } from '../shell/Select'
+import { Icon } from '../shell/Icon'
 import { copyText } from '../../utils/copy'
+import { ACTIONS, msg } from '../shell/ui'
 import { ThemeDialog } from './ThemeDialog'
 
 // The Go struct has no json tags yet, so both spellings are read.
 type Field = { Key: string; Type: string; Enum?: string[]; Doc?: string; Value: string; Section: string; ReadOnly?: boolean }
 const norm = (f: any): Field => ({ Key: f.Key ?? f.key, Type: f.Type ?? f.type, Enum: f.Enum ?? f.enum, Doc: f.Doc ?? f.doc, Value: String(f.Value ?? f.value ?? ''), Section: f.Section ?? f.section ?? '', ReadOnly: !!(f.readOnly ?? f.ReadOnly) })
 const KEYMAP = '\x00keymap'
-const msg = (e: unknown) => (e instanceof Error ? e.message : String(e))
-const ACTIONS = 'flex justify-end gap-2 mt-[18px]'
+// the sections run to the dialog's edges, as the button row does, so their hairlines meet: the body's own padding (18px) is taken back
+const EDGE = '-mx-[18px] max-[760px]:-mx-4'
+// a setting is its key in a fixed left column, the control beside it and the help under the control
+const PAIR = 'grid grid-cols-[172px_minmax(0,1fr)] gap-x-4 items-start max-[760px]:grid-cols-1 max-[760px]:gap-y-1'
 
 // keyText / parseKeys: one input per action, keys separated by spaces, "-n" before a key that needs no prefix (the [keys] spelling).
 export const keyText = (bs: { Key: string; NoPrefix: boolean }[]) => bs.map((b) => (b.NoPrefix ? '-n ' : '') + b.Key).join(' ')
@@ -53,18 +57,19 @@ export function SettingsDialog({ onClose, notify }: { onClose: () => void; notif
     } finally { setBusy(false) }
   }
   return (
-    <Dialog title="Settings" onClose={onClose} wide>
-      {q.isLoading && <div className="text-ink-2">Loading…</div>}
-      {q.error && <div className="text-del" role="alert">{q.error.message}</div>}
-      {q.data && <div className="grid grid-cols-[170px_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] gap-x-5 h-[min(520px,calc(100vh-240px))] max-[760px]:grid-cols-1 max-[760px]:grid-rows-[auto_minmax(0,1fr)] max-[760px]:h-[calc(100vh-210px)]">
-        <nav className="flex flex-col gap-0.5 font-mono text-[12.5px] overflow-y-auto min-h-0 max-[760px]:flex-row max-[760px]:flex-wrap max-[760px]:mb-3 max-[760px]:overflow-visible" aria-label="Settings sections">
-          {[...sections, KEYMAP].map((s) => <button key={s} className={`menu-item ${s === (cur === '' ? KEYMAP : cur) ? 'btn-on' : ''}`} aria-current={s === cur || undefined} onClick={() => setSec(s)}>{s === KEYMAP ? 'keymap' : s || 'general'}</button>)}
+    <Dialog title="Settings" onClose={onClose} wide="mid">
+      {q.isLoading && <div className="pb-4 text-ink-2">Loading…</div>}
+      {q.error && <div className="pb-4 text-del" role="alert">{q.error.message}</div>}
+      {/* on a phone the dialog is the window: 105px are its title bar and its button row */}
+      {q.data && <div className={`${EDGE} grid grid-cols-[168px_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] h-[min(600px,calc(88vh-120px))] max-[760px]:grid-cols-1 max-[760px]:grid-rows-[auto_minmax(0,1fr)] max-[760px]:h-[calc(100dvh-105px)]`}>
+        <nav className="flex flex-col gap-px pt-1 pb-3 pl-2.5 pr-2 border-r border-rule font-mono text-small overflow-y-auto overscroll-contain min-h-0 max-[760px]:flex-row max-[760px]:flex-wrap max-[760px]:border-r-0 max-[760px]:border-b max-[760px]:overflow-visible" aria-label="Settings sections">
+          {[...sections, KEYMAP].map((s) => <button key={s} className={`menu-item flex-none max-[760px]:w-auto ${s === (cur === '' ? KEYMAP : cur) ? 'bg-tint hover:bg-tint! text-ink' : 'text-ink-2'}`} aria-current={s === cur || undefined} onClick={() => setSec(s)}>{s === KEYMAP ? 'keymap' : s || 'general'}</button>)}
         </nav>
-        <div className="min-w-0 min-h-0 overflow-y-auto pr-2">
+        <div className="min-w-0 min-h-0 overflow-y-auto overscroll-contain px-5 pt-1.5 pb-[18px] max-[760px]:px-4">
           {cur === KEYMAP ? <KeymapEditor meta={meta} notify={notify} /> : <>
             {restart && <p className="mt-0 text-edit" role="status">Saved. Restart manydb for these to apply.</p>}
             {err && <p className="mt-0 text-del" role="alert">{err.text}</p>}
-            <div className="grid grid-cols-[minmax(0,13em)_1fr] gap-x-3 gap-y-2.5 items-start max-[760px]:grid-cols-1 max-[760px]:gap-y-1">
+            <div className="flex flex-col gap-3.5">
               {fields.filter((f) => f.Section === cur).map((f) => (
                 <FieldRow key={f.Key} f={f} value={val(f)} bad={err?.key === f.Key ? err.text : ''} onChange={(v) => { setEdits({ ...edits, [f.Key]: v }); if (err?.key === f.Key) setErr(null) }} />
               ))}
@@ -72,8 +77,9 @@ export function SettingsDialog({ onClose, notify }: { onClose: () => void; notif
           </>}
         </div>
       </div>}
-      <div className={ACTIONS}>
-        {q.data?.path && <button className="mr-auto btn-ghost" onClick={() => copyText(q.data!.path!).then(() => notify('Path copied'), (e) => notify(msg(e)))} title={q.data.path}>Copy config path</button>}
+      <div className={`${ACTIONS} mt-0!`}>
+        {q.data?.path && <button className="btn-ghost" onClick={() => copyText(q.data!.path!).then(() => notify('Path copied'), (e) => notify(msg(e)))} title={q.data.path}>Copy config path</button>}
+        <span className="flex-1" />
         <button onClick={onClose}>Close</button>
         {cur !== KEYMAP && <button className="btn-primary" disabled={!changed.length || busy} onClick={save}>{busy ? 'Saving…' : `Save${changed.length ? ` ${changed.length}` : ''}`}</button>}
       </div>
@@ -85,19 +91,20 @@ function FieldRow({ f, value, bad, onChange }: { f: Field; value: string; bad: s
   const id = 'set-' + f.Key
   const [browse, setBrowse] = useState(false)
   return (
-    <>
-      <label htmlFor={id} className="text-ink-2 font-mono text-[12px] pt-1 wrap-anywhere">{f.Key.split('.').slice(1).join('.') || f.Key}</label>
+    <div className={PAIR}>
+      <label htmlFor={id} className="font-mono text-small pt-[5px] wrap-anywhere">{f.Key.split('.').slice(1).join('.') || f.Key}</label>
       <div className="min-w-0">
-        {f.ReadOnly ? <input id={id} className="w-full font-mono" type="text" value={value} readOnly aria-readonly title="Set in the config file; the web UI does not write paths" />
+        <div className="flex items-center min-h-7">{f.ReadOnly ? <input id={id} className="w-full text-ink-2" type="text" value={value} readOnly aria-readonly title="Set in the config file; the web UI does not write paths or the audit log settings" />
           : f.Type === 'bool' ? <input id={id} type="checkbox" checked={value === 'true'} onChange={(e) => onChange(e.target.checked ? 'true' : 'false')} aria-invalid={!!bad} />
-          : f.Key === 'theme.name' ? <button id={id} type="button" className="w-full flex items-center justify-between gap-2 px-2" aria-haspopup="dialog" onClick={() => setBrowse(true)}><span className="truncate">{value}</span><span className="text-ink-3">Browse…</span></button>
-          : f.Type === 'enum' ? <Select id={id} className="w-full" aria-label={f.Key} value={value} onChange={onChange} options={f.Enum ?? []} />
-            : <input id={id} className="w-full font-mono" type={f.Type === 'int' ? 'number' : 'text'} value={value} placeholder={f.Type === 'list' ? 'comma separated' : undefined} aria-invalid={!!bad} aria-describedby={bad ? id + '-e' : undefined} onChange={(e) => onChange(e.target.value)} />}
-        {bad && <div id={id + '-e'} className="text-del text-[12px] mt-0.5">{bad}</div>}
-        {f.Doc && <div className="text-ink-3 text-[11.5px] mt-0.5 font-sans">{f.Doc}</div>}
+          : f.Key === 'theme.name' ? <button id={id} type="button" className="w-full flex items-center justify-between gap-2 px-2 bg-canvas border-rule-2 font-normal hover:border-ink-3" aria-haspopup="dialog" onClick={() => setBrowse(true)}><span className="truncate font-mono text-small">{value}</span><span className="text-small text-ink-2">Browse…</span></button>
+          // mono, as the keys are: these are the words the config file holds, not labels
+          : f.Type === 'enum' ? <Select id={id} look="data" className="w-full" aria-label={f.Key} value={value} onChange={onChange} options={f.Enum ?? []} />
+            : <input id={id} className="w-full" type={f.Type === 'int' ? 'number' : 'text'} value={value} placeholder={f.Type === 'list' ? 'comma separated' : undefined} aria-invalid={!!bad} aria-describedby={bad ? id + '-e' : undefined} onChange={(e) => onChange(e.target.value)} />}</div>
+        {bad && <div id={id + '-e'} className="text-del text-small mt-1">{bad}</div>}
+        {f.Doc && <div className="text-ink-2 text-small mt-1">{f.Doc}</div>}
         {browse && <ThemeDialog names={f.Enum ?? []} value={value} onPick={onChange} onClose={() => setBrowse(false)} />}
       </div>
-    </>
+    </div>
   )
 }
 
@@ -121,19 +128,21 @@ function KeymapEditor({ meta, notify }: { meta?: Meta; notify: (m: string) => vo
   }
   return (
     <div>
-      <p className="mt-0 text-ink-2 text-[12px]">Keys use the config spelling: <kbd>alt+q</kbd>, <kbd>ctrl+d</kbd>, <kbd>P</kbd>; put <kbd>-n</kbd> before a key that needs no prefix. A key already taken is refused.</p>
-      <input className="w-full mb-2" aria-label="Search the actions" placeholder="Search by action or description…" value={q} onChange={(e) => setQ(e.target.value)} />
-      <div className="max-h-[52vh] overflow-auto">
+      <p className="mt-0 mb-2.5 text-ink-2 text-small leading-relaxed">Keys use the config spelling: <kbd>alt+q</kbd>, <kbd>ctrl+d</kbd>, <kbd>P</kbd>; put <kbd>-n</kbd> before a key that needs no prefix. A key already taken is refused.</p>
+      <div className="sticky -top-1.5 z-[1] -mt-1.5 mb-1.5 py-1.5 bg-panel"><label className="flex items-center gap-1.5 h-7 px-2 rounded-md bg-canvas border border-rule text-ink-3 focus-within:border-ink"><Icon n="search" /><input className="flex-1 min-w-0 border-0 bg-transparent p-0 font-sans text-body text-ink focus-visible:outline-none" aria-label="Search the actions" placeholder="Search by action or description…" value={q} onChange={(e) => setQ(e.target.value)} /></label></div>
+      <div className="flex flex-col gap-3.5">
         {shown.map((a) => (
-          <div key={a} className="py-1.5 border-b border-rule">
-            <div className="flex items-center gap-2 max-[760px]:flex-wrap">
-              <span className="flex-1 min-w-[12em] text-[12.5px]">{bs.find((b) => b.Action === a)?.Desc}<span className="block font-mono text-ink-3 text-[11px]">{a}</span></span>
-              <input className="w-[16em] font-mono text-[12px]" aria-label={`Keys for ${a}`} value={edits[a] ?? keysOf(a)} onChange={(e) => setEdits({ ...edits, [a]: e.target.value })} onKeyDown={(e) => { if (e.key === 'Enter') save(a) }} />
+          <div key={a} className={PAIR}>
+            <span className="font-mono text-small pt-[5px] wrap-anywhere">{a}</span>
+            <div className="min-w-0"><div className="flex items-center gap-2">
+              <input className="flex-1 min-w-0" aria-label={`Keys for ${a}`} value={edits[a] ?? keysOf(a)} onChange={(e) => setEdits({ ...edits, [a]: e.target.value })} onKeyDown={(e) => { if (e.key === 'Enter') save(a) }} />
               <button disabled={edits[a] === undefined || edits[a] === keysOf(a)} onClick={() => save(a)}>Save</button>
             </div>
-            {errs[a] && <div className="text-del text-[12px] mt-0.5" role="alert">{errs[a]}</div>}
+            {errs[a] && <div className="text-del text-small mt-1" role="alert">{errs[a]}</div>}
+            <div className="text-ink-2 text-small mt-1">{bs.find((b) => b.Action === a)?.Desc}</div></div>
           </div>
         ))}
+        {!shown.length && <div className="text-ink-2">No action matches.</div>}
       </div>
     </div>
   )

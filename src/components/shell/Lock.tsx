@@ -2,6 +2,7 @@
 // The page behind is hidden (display: none and inert), not covered, so nothing is readable or focusable; it stays mounted so unsent edits survive.
 // The server refuses every API call but the lock screen's while locked (passcode.go), so the token in sessionStorage is no way around it.
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { api } from '../../utils/api'
 
 export const LOCK_EVENT = 'manydb:lock'
@@ -10,6 +11,10 @@ export function Lock({ on, afterMins, ready = true, children }: { on: boolean; a
   const [locked, setLocked] = useState(on) // locked at start
   const [pw, setPw] = useState(''), [err, setErr] = useState(''), [busy, setBusy] = useState(false)
   const input = useRef<HTMLInputElement>(null)
+  const qc = useQueryClient()
+  const [opened, setOpened] = useState(false) // unlocked once: before that the server refuses everything, so there is no page to keep behind the lock
+  const built = useRef(false) // a page that is up stays, hidden, also when the passcode is switched on later: it can hold unsent changes
+  if (ready && (!on || opened)) built.current = true
   useEffect(() => { if (on) setLocked(true) }, [on])
   useEffect(() => { if (on && locked) api('POST', '/passcode/lock').catch(() => {}) }, [on, locked]) // lock the API too, not just the page
   useEffect(() => {
@@ -38,15 +43,15 @@ export function Lock({ on, afterMins, ready = true, children }: { on: boolean; a
   }, [locked])
   const unlock = async () => {
     setBusy(true); setErr('')
-    try { const r = await api<{ ok: boolean }>('POST', '/passcode/check', { passcode: pw }); if (r.ok) { setPw(''); setLocked(false) } else setErr('Wrong passcode') } catch (e) { setErr(e instanceof Error ? e.message : String(e)) } finally { setBusy(false) }
+    try { const r = await api<{ ok: boolean }>('POST', '/passcode/check', { passcode: pw }); if (r.ok) { setPw(''); setLocked(false); setOpened(true); qc.invalidateQueries({ predicate: (q) => q.state.status === 'error' }) /* refused while it was locked */ } else setErr('Wrong passcode') } catch (e) { setErr(e instanceof Error ? e.message : String(e)) } finally { setBusy(false) }
   }
   if (!ready) return null // meta is not known yet: a passcode may be set, so the workspace does not render (or query) first
   return (
     <>
-      <div className="h-full" hidden={locked} {...(locked ? { inert: true } : {})}>{children}</div>
+      {built.current && <div className="h-full" hidden={locked} {...(locked ? { inert: true } : {})}>{children}</div>}
       {locked && (
         <form className="max-w-[360px] mx-auto mt-[18vh] px-4 flex flex-col gap-3" role="dialog" aria-modal="true" aria-label="Locked" onSubmit={(e) => { e.preventDefault(); if (pw) unlock() }}>
-          <h1 className="m-0 text-[28px] font-medium font-mono">Locked</h1>
+          <h1 className="m-0 text-display leading-[1.1] tracking-[-.02em] font-semibold">Locked</h1>
           <input ref={input} type="password" autoFocus autoComplete="off" aria-label="Passcode" placeholder="Passcode" value={pw} onChange={(e) => setPw(e.target.value)} />
           {err && <div className="text-del" role="alert">{err}</div>}
           <button className="btn-primary" type="submit" disabled={!pw || busy}>Unlock</button>

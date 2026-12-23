@@ -2,7 +2,7 @@
 // It runs with a throwaway config: nothing of the developer's own
 // connections, history or settings is read or written. The SQLite file is created and filled by the
 // connection's bootstrap statements.
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -31,12 +31,20 @@ const conn = (name, file, extra = '', boot = true) => `[[connection]]\nname = ${
 // file exists once the shop connection has been opened: the spec opens shop first.
 writeFileSync(join(cfg, 'connections.toml'),
   conn('shop', 'shop.db') + conn('masked', 'masked.db', 'mask = ["email"]') + conn('locked', 'locked.db', 'safe_mode = "alert2"') + conn('frozen', 'shop.db', 'read_only = true', false), { mode: 0o600 })
-writeFileSync(join(cfg, 'config.toml'), `[general]\nauto_update = false\n\n[security]\naudit = true\naudit_file = ${toml(join(data, 'audit.log'))}\n\n` +
-  `[[schedule]]\nname = "many customers"\nconnection = "shop"\nquery = "SELECT count(*) FROM customers"\nevery = "1h"\nalert = "> 2"\n`, { mode: 0o600 })
+// a shared folder: a clone of an empty bare repository, both on this disk
+const team = join(root, 'team')
+writeFileSync(join(root, '.gitconfig'), '[user]\nname = E2E\nemail = e2e@example.com\n[init]\ndefaultBranch = main\n')
+const gitEnv = { ...process.env, HOME: root, XDG_CONFIG_HOME: join(root, 'config'), GIT_CONFIG_GLOBAL: join(root, '.gitconfig'), GIT_CONFIG_NOSYSTEM: '1' }
+execFileSync('git', ['init', '-q', '--bare', join(root, 'team.git')], { env: gitEnv })
+execFileSync('git', ['clone', '-q', join(root, 'team.git'), team], { env: gitEnv, stdio: 'ignore' })
+writeFileSync(join(cfg, 'config.toml'), `[general]\nauto_update = false\nlog_original_values = true\n\n[security]\naudit = true\naudit_file = ${toml(join(data, 'audit.log'))}\n\n[queries]\nshared_dirs = [${toml(team)}]\n\n` +
+  `[[schedule]]\nname = "many customers"\nconnection = "shop"\nquery = "SELECT count(*) FROM customers"\nevery = "1h"\nalert = "> 2"\n` +
+  // port 1 on this machine: nothing listens, so a delivery fails without leaving it
+  `\n[[alert_target]]\nname = "nowhere"\ntype = "webhook"\nurl = "http://127.0.0.1:1/e2e-secret"\n\n[[schedule]]\nname = "alerting"\nconnection = "shop"\nquery = "SELECT 1"\nevery = "1h"\ntargets = ["nowhere"]\n`, { mode: 0o600 })
 
 const child = spawn(bin, ['--frontend', '--listen', `127.0.0.1:${port}`], {
   stdio: 'inherit',
-  env: { ...process.env, XDG_CONFIG_HOME: join(root, 'config'), XDG_DATA_HOME: data, HOME: root, MANYDB_TOKEN: '', MANYDB_PASSWORD: '' },
+  env: { ...gitEnv, XDG_DATA_HOME: data, MANYDB_TOKEN: '', MANYDB_PASSWORD: '' },
 })
 const stop = () => { child.kill('SIGTERM'); try { rmSync(root, { recursive: true, force: true }) } catch { /* the folder is temporary either way */ } }
 process.on('SIGTERM', () => { stop(); process.exit(0) })

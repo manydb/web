@@ -13,8 +13,8 @@ export function RecentDialog({ onPick, onClose }: { onPick: (entry: string) => v
     <Dialog title="Open a recent file" onClose={onClose}>
       {q.error && <div className="text-del">{q.error.message}</div>}
       {q.data && !files.length && <div className="text-ink-2">No file was opened yet.</div>}
-      <div className="flex flex-col gap-0.5">{files.map((f, i) => <button key={f} autoFocus={i === 0} className="text-left border-transparent hover:border-ink-3 font-mono truncate" title={f} onClick={() => { onClose(); onPick(f) }}>{f}</button>)}</div>
-      <p className="text-ink-3 text-[12px]">A browser cannot reopen a file by name: files first opened here ask for the file again.</p>
+      <div className="flex flex-col gap-px -mx-2">{files.map((f, i) => <button key={f} autoFocus={i === 0} className="menu-item btn-still block font-mono text-small truncate" title={f} onClick={() => { onClose(); onPick(f) }}>{f}</button>)}</div>
+      <p className="mt-3 mb-0 text-ink-2 text-small">A browser cannot reopen a file by name: files first opened here ask for the file again.</p>
       <div className={ACTIONS}><button onClick={onClose}>Cancel</button></div>
     </Dialog>
   )

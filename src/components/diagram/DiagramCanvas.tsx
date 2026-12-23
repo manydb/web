@@ -4,11 +4,12 @@
 // column onto another table to add a foreign key (the caller opens the add-foreign-key flow).
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { DiagramTable, ObjRef } from '../../utils/api'
-import { validColour } from '../../utils/diagram'
+import { fkTarget, validColour } from '../../utils/diagram'
 import { copyText } from '../../utils/copy'
 import { menuKeys } from '../shell/Layer'
 
-const BW = 230, HEAD = 28, ROWH = 20, GAP = 60, MIN_K = 0.2, MAX_K = 2.5, DOT = 20
+// the canvas's own units, scaled by its zoom: so the type steps are the numbers they are at 13px (13, 12, 11) and not the classes
+const BW = 240, HEAD = 28, R = 8, ROWH = 20, GAP = 60, MIN_K = 0.2, MAX_K = 2.5, DOT = 20
 type Pos = { x: number; y: number }
 type View = { x: number; y: number; k: number }
 type Drag =
@@ -95,21 +96,30 @@ export function DiagramCanvas({ tables, storageKey, query, centerOn, canLink, co
     return () => el.removeEventListener('wheel', on)
   }, [])
   const fit = (pos = posNow) => { // Reset layout passes the new positions: this render's state still holds the old ones
-    const r = svg.current?.getBoundingClientRect(); if (!r || !tables.length) return
+    const r = svg.current?.getBoundingClientRect(); if (!r?.width || !tables.length) return
     const xs = tables.map((t) => pos[tk(t.ref)]).filter(Boolean)
     const x0 = Math.min(...xs.map((p) => p.x)), y0 = Math.min(...xs.map((p) => p.y))
     const x1 = Math.max(...tables.map((t) => (pos[tk(t.ref)]?.x ?? 0) + BW)), y1 = Math.max(...tables.map((t) => (pos[tk(t.ref)]?.y ?? 0) + boxH(t)))
     const k = Math.min(1.2, Math.max(MIN_K, Math.min((r.width - 40) / (x1 - x0), (r.height - 40) / (y1 - y0))))
     setView({ k, x: 20 - x0 * k + (r.width - 40 - (x1 - x0) * k) / 2, y: 20 - y0 * k })
   }
-  useEffect(() => { fit() }, [tables.length]) // eslint-disable-line react-hooks/exhaustive-deps
+  // a diagram tab that is restored behind another one has no size yet: it is fitted when it is first on screen, not to nothing
+  const [sized, setSized] = useState(false)
+  useEffect(() => {
+    const el = svg.current; if (!el || sized) return
+    const ro = new ResizeObserver(() => { if (el.clientWidth) setSized(true) })
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [sized])
+  useEffect(() => { fit() }, [tables.length, sized]) // eslint-disable-line react-hooks/exhaustive-deps
   // opened from a table's menu: that table sits in the middle of the canvas at full size
   useEffect(() => {
     const t = centerOn && byKey.get(centerOn), p = t && pos[tk(t.ref)], r = svg.current?.getBoundingClientRect()
-    if (t && p && r) setView(clampView({ k: 1, x: r.width / 2 - (p.x + BW / 2), y: r.height / 2 - (p.y + boxH(t) / 2) }))
-  }, [centerOn, tables.length]) // eslint-disable-line react-hooks/exhaustive-deps
+    if (t && p && r?.width) setView(clampView({ k: 1, x: r.width / 2 - (p.x + BW / 2), y: r.height / 2 - (p.y + boxH(t) / 2) }))
+  }, [centerOn, tables.length, sized]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const down = (e: React.PointerEvent) => {
+    if (e.button === 2) return // the right button opens a table's menu: with the pointer captured, that event would name the canvas and not the table
     const t = e.target as Element
     if (t.closest('[data-open]')) return // the Open button is a plain click
     const link = canLink ? t.closest<SVGElement>('[data-link]') : null, head = t.closest<SVGElement>('[data-head]')
@@ -146,7 +156,7 @@ export function DiagramCanvas({ tables, storageKey, query, centerOn, canLink, co
     return { x: p.x + (side === 'r' ? BW : 0), y: p.y + (i >= 0 ? HEAD + i * ROWH + ROWH / 2 : HEAD / 2) }
   }
   const edges = tables.flatMap((t) => t.fks.map((f, i) => {
-    const to = byKey.get(f.refSchema + '.' + f.refTable) ?? tables.find((x) => x.ref.Name === f.refTable); if (!to) return null
+    const to = fkTarget(tables, t, f); if (!to) return null
     const a = pos[tk(t.ref)], b = pos[tk(to.ref)]; if (!a || !b) return null
     const right = a.x + BW / 2 <= b.x + BW / 2 && to !== t // leave by the side that faces the other table
     const s = anchor(t, f.columns[0], right ? 'r' : 'l'), e = anchor(to, f.refColumns[0], right ? 'l' : 'r'), dx = (right ? 1 : -1) * Math.max(40, Math.abs(e.x - s.x) / 2)
@@ -155,17 +165,18 @@ export function DiagramCanvas({ tables, storageKey, query, centerOn, canLink, co
 
   return (
     <div className="flex-1 min-h-0 relative bg-canvas" data-ctx="diagram">
-      <div className="absolute right-3 bottom-3 z-[2] flex items-center gap-1 [&>button]:bg-panel [&>button:hover]:bg-raised">
+      <div className="absolute right-3 bottom-3 z-[2] flex items-center gap-1 p-1 rounded-lg bg-panel border border-rule-2 [&>button]:bg-transparent [&>button:not(:disabled):hover]:bg-soft-2">
         <button className="btn-icon" onClick={() => zoomAt(0.8)} disabled={view.k <= MIN_K + 1e-3} aria-label="Zoom out" title="Zoom out (−)">−</button>
-        <button className="w-[4.5em] tabular-nums" onClick={() => zoomAt(1 / view.k)} aria-label={`Zoom ${Math.round(view.k * 100)}%, reset to 100%`} title="Reset to 100% (0)">{Math.round(view.k * 100)}%</button>
+        <button className="w-[4.5em] px-0 font-mono text-small" onClick={() => zoomAt(1 / view.k)} aria-label={`Zoom ${Math.round(view.k * 100)}%, reset to 100%`} title="Reset to 100% (0)">{Math.round(view.k * 100)}%</button>
         <button className="btn-icon" onClick={() => zoomAt(1.25)} disabled={view.k >= MAX_K - 1e-3} aria-label="Zoom in" title="Zoom in (+)">+</button>
         <button onClick={() => fit()} title="Fit every table on the canvas">Fit</button>
         <button onClick={() => { const a = autoLayout(tables); setPos(a); setTimeout(() => fit(a), 0) }} title="Forget the arrangement and lay the tables out again">Reset layout</button>
       </div>
-      <svg ref={svg} tabIndex={0} className="w-full h-full touch-none cursor-grab active:cursor-grabbing select-none font-mono focus-visible:outline-none" role="img" aria-label="Entity relationship diagram: drag the background or scroll to pan, pinch, Ctrl+wheel or + and − to zoom, 0 for 100%, drag a table's header to move it"
+      <svg ref={svg} tabIndex={0} className="w-full h-full touch-none cursor-grab active:cursor-grabbing select-none font-mono focus-visible:-outline-offset-2" role="img" aria-label="Entity relationship diagram; the List button shows it as text. Drag the background, scroll or use the arrow keys to pan, pinch, Ctrl+wheel or + and − to zoom, 0 for 100%, drag a table's header to move it"
         onKeyDown={(e) => {
           if (e.metaKey || e.ctrlKey || e.altKey) return
-          if (e.key === '+' || e.key === '=') zoomAt(1.25); else if (e.key === '-' || e.key === '_') zoomAt(0.8); else if (e.key === '0') zoomAt(1 / view.k); else return
+          if (e.key === '+' || e.key === '=') zoomAt(1.25); else if (e.key === '-' || e.key === '_') zoomAt(0.8); else if (e.key === '0') zoomAt(1 / view.k)
+          else if (e.key.startsWith('Arrow')) { const dx = { ArrowLeft: 60, ArrowRight: -60 }[e.key] ?? 0, dy = { ArrowUp: 60, ArrowDown: -60 }[e.key] ?? 0; setView((v) => clampView({ ...v, x: v.x + dx, y: v.y + dy })) } else return
           e.preventDefault()
         }}
         onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
@@ -185,16 +196,16 @@ export function DiagramCanvas({ tables, storageKey, query, centerOn, canLink, co
             const fkCols = new Set(t.fks.flatMap((f) => f.columns)), match = !q || t.ref.Name.toLowerCase().includes(q)
             return (
               <g key={k} data-tbl={k} transform={`translate(${p.x} ${p.y})`} opacity={match ? 1 : 0.3}>
-                <rect width={BW} height={boxH(t)} rx={2} fill="var(--panel)" stroke={tint(t) ?? `hsl(${hue(t)} 40% 50% / .7)`} />
-                <rect width={BW} height={HEAD} rx={2} fill={tint(t) ?? `hsl(${hue(t)} 45% 50% / .28)`} fillOpacity={tint(t) ? 0.3 : 1} data-head={k} className="cursor-move"><title>Drag to move</title></rect>
+                <rect width={BW} height={boxH(t)} rx={R} fill="var(--panel)" stroke={tint(t) ?? `hsl(${hue(t)} 40% 50% / .7)`} />
+                <path d={`M0,${HEAD} V${R} Q0,0 ${R},0 H${BW - R} Q${BW},0 ${BW},${R} V${HEAD} Z`} fill={tint(t) ?? `hsl(${hue(t)} 45% 50% / .28)`} fillOpacity={tint(t) ? 0.3 : 1} data-head={k} className="cursor-move"><title>Drag to move</title></path>
                 <g data-open transform={`translate(${BW - 52} 5)`} className="cursor-pointer" role="button" aria-label={`Open the structure of ${t.ref.Name}`} onClick={() => onStructure(t.ref)}>
-                  <rect width={46} height={18} rx={2} fill="var(--canvas)" stroke="var(--rule-2)" /><text x={23} y={12.5} fontSize={10.5} textAnchor="middle" fill="var(--ink-2)">Open</text>
+                  <rect width={46} height={18} rx={4} fill="var(--canvas)" stroke="var(--rule-2)" /><text x={23} y={12.5} fontSize={11} className="font-sans" fontWeight={500} textAnchor="middle" fill="var(--ink-2)">Open</text>
                 </g>
-                <text x={10} y={18} fontSize={12.5} fontWeight={600} fill="var(--ink)" pointerEvents="none">{t.ref.Name.length > 20 ? t.ref.Name.slice(0, 19) + '…' : t.ref.Name}</text>
+                <text x={10} y={18} fontSize={13} fontWeight={600} fill="var(--ink)" pointerEvents="none">{t.ref.Name.length > 20 ? t.ref.Name.slice(0, 19) + '…' : t.ref.Name}</text>
                 {t.columns.map((c, i) => (
                   <g key={c.name} data-col={c.name} transform={`translate(0 ${HEAD + i * ROWH})`}>
-                    <text x={10} y={14} fontSize={11.5} fill={c.pk ? 'var(--accent)' : 'var(--ink)'} pointerEvents="none">{c.pk ? '# ' : fkCols.has(c.name) ? '→ ' : '  '}{c.name.length > 16 ? c.name.slice(0, 15) + '…' : c.name}</text>
-                    <text x={BW - 22} y={14} fontSize={10.5} fill="var(--ink-3)" textAnchor="end" pointerEvents="none">{c.type.length > 12 ? c.type.slice(0, 11) + '…' : c.type}</text>
+                    <text x={10} y={14} fontSize={12} fill={c.pk ? 'var(--accent)' : 'var(--ink)'} pointerEvents="none">{c.pk ? '# ' : fkCols.has(c.name) ? '→ ' : '  '}{c.name.length > 16 ? c.name.slice(0, 15) + '…' : c.name}</text>
+                    <text x={BW - 22} y={14} fontSize={11} fill="var(--ink-3)" textAnchor="end" pointerEvents="none">{c.type.length > 12 ? c.type.slice(0, 11) + '…' : c.type}</text>
                     {canLink && <circle cx={BW - 10} cy={10} r={4.5} data-link={c.name} data-t={k} className="cursor-crosshair" fill="var(--canvas)" stroke={edge(t, tint(t))}><title>Drag onto another table to add a foreign key from {c.name}</title></circle>}
                   </g>
                 ))}
@@ -207,12 +218,12 @@ export function DiagramCanvas({ tables, storageKey, query, centerOn, canLink, co
       {/* not the shared Layer: Layer closes on window blur, which the native colour picker below causes */}
       {ctx && <>
         <div className="fixed inset-0 z-40" onClick={() => setCtx(null)} onContextMenu={(e) => { e.preventDefault(); setCtx(null) }} />
-        <div className="popover fixed z-50 min-w-[190px] py-1 flex flex-col motion-safe:animate-pop" style={{ left: Math.min(ctx.x, window.innerWidth - 210), top: Math.min(ctx.y, window.innerHeight - 190) }} role="menu" aria-label={`Menu for ${ctx.t.ref.Name}`}
+        <div className="popover fixed z-50 min-w-[200px] p-1 flex flex-col" style={{ left: Math.min(ctx.x, window.innerWidth - 210), top: Math.min(ctx.y, window.innerHeight - 190) }} role="menu" aria-label={`Menu for ${ctx.t.ref.Name}`}
           onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setCtx(null) } else menuKeys(e) }}>
           {ctx.col && <button className="menu-item" role="menuitem" autoFocus onClick={() => { const c = ctx.col!; setCtx(null); copyText(c).then(() => onNote?.(`Copied ${c}`), (er) => onNote?.(String(er))) }}>Copy column name</button>}
           <button className="menu-item" role="menuitem" autoFocus={!ctx.col} onClick={() => { const r = ctx.t.ref; setCtx(null); onStructure(r) }}>Open structure</button>
-          {onColor && <label role="none" className="menu-item flex items-center gap-2 cursor-pointer">Colour
-            <input type="color" role="menuitem" aria-label={`Colour of ${ctx.t.ref.Name}`} className="w-8 h-5 p-0 border border-rule-2 bg-transparent" value={tint(ctx.t) ?? '#7aa2f7'} onChange={(e) => onColor(tk(ctx.t.ref), e.target.value)} /></label>}
+          {onColor && <label role="none" className="menu-item cursor-pointer">Colour
+            <input type="color" role="menuitem" aria-label={`Colour of ${ctx.t.ref.Name}`} className="w-8 h-5 p-0 border border-rule-2 rounded-sm bg-transparent" value={tint(ctx.t) ?? '#7aa2f7'} onChange={(e) => onColor(tk(ctx.t.ref), e.target.value)} /></label>}
           {onColor && tint(ctx.t) && <button className="menu-item" role="menuitem" onClick={() => { onColor(tk(ctx.t.ref), ''); setCtx(null) }}>Reset colour</button>}
           {onDelete && <button className="menu-item btn-danger" role="menuitem" onClick={() => { const t = ctx.t; setCtx(null); onDelete(t) }}>Delete table…</button>}
         </div>

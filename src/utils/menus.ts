@@ -11,11 +11,20 @@ export function holds(it: MenuItem, env: MenuEnv): boolean {
     else if (p === 'editable') { if (!env.editable) return false }
     else if (p === 'marked') { if (!env.marked) return false }
     else if (p === 'group') { if (!env.inGroup) return false }
+    else if (p.startsWith('!cap:')) { if (env.caps?.[p.slice(5)]) return false }
     else if (p.startsWith('cap:')) { if (!env.caps?.[p.slice(4)]) return false }
     else if (k !== p) return false
   }
   return true
 }
+
+// kindCaps is menus.KindCaps: what follows from the kind of the object a menu is for
+export const kindCaps = (caps: { NoDropKinds?: string[] | null }, kind: string): Record<string, unknown> =>
+  ({ ...caps, NoDropKind: !!caps.NoDropKinds?.includes(kind), NoRows: kind === 'package' || kind === 'trigger' || kind === 'type' })
+
+// noSchemas is what the New schema key answers where none can be made; NoSchemaDDL: db.SchemaIsUser, in the terminal's words
+export const noSchemas = (caps: { Schemas?: boolean; NoSchemaDDL?: boolean }, driver: string) =>
+  caps.NoSchemaDDL ? 'an Oracle schema is a user: use CREATE USER / DROP USER in the SQL editor' : caps.Schemas ? 'A schema is a database here: use New database' : `${driver} has no schemas`
 
 export const filterMenu = (list: MenuItem[] | undefined, env: MenuEnv): MenuItem[] => (list ?? []).filter((it) => holds(it, env))
 

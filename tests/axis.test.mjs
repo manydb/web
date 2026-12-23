@@ -1,0 +1,28 @@
+// Run: node --test tests/axis.test.mjs
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { axisLabels } from '../src/utils/axis.ts'
+
+const days = Array.from({ length: 30 }, (_, i) => `2026-01-${String(i + 1).padStart(2, '0')}`)
+const shown = (l) => l.filter(Boolean)
+
+test('#93: daily dates drop the shared year and are thinned, not cut to the same text', () => {
+  const l = axisLabels(days, 3.4)
+  assert.equal(l.length, 30)
+  assert.deepEqual(shown(l).slice(0, 3), ['01-01', '01-03', '01-05'])
+  assert.equal(new Set(shown(l)).size, shown(l).length)
+  assert.deepEqual(axisLabels(days.map((d) => d + ' 00:00:00+00'), 3.4), l) // timestamps at midnight read the same
+  assert.deepEqual(axisLabels(['2025-12-31', '2026-01-01'], 40), ['2025-12-31', '2026-01-01']) // two years: the year stays
+})
+
+test('hours keep the time to the minute', () => {
+  const at = Array.from({ length: 24 }, (_, i) => `2026-01-01 ${String(i).padStart(2, '0')}:00:00+00`)
+  assert.deepEqual(shown(axisLabels(at, 4)).slice(0, 2), ['01-01 00:00', '01-01 03:00'])
+})
+
+test('names are cut while they can be told apart, and thinned otherwise', () => {
+  assert.deepEqual(axisLabels(['Rome', 'Oslo'], 10), ['Rome', 'Oslo'])
+  assert.deepEqual(axisLabels(['Amsterdam', 'Barcelona'], 7), ['Amste…', 'Barce…'])
+  assert.deepEqual(axisLabels(['product one', 'product two', 'product six'], 7), ['product one', '', 'product six'])
+  assert.deepEqual(axisLabels([], 5), [])
+})

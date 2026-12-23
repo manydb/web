@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { cellMatches, findNext, replaceIn } from '../src/utils/gridfind.ts'
 import { matchName, buildKeyTree, flattenKeys } from '../src/utils/matchname.ts'
 import { draftOf, newDef, oldDef, dirty } from '../src/utils/tabledef.ts'
+import { numericColumn } from '../src/components/grid/numeric.ts'
 import { menuItems, listOf, columnTip, columnDef } from '../src/utils/contextmenu.ts'
 
 const o = (p) => ({ text: 'ab', col: '', op: 'Contains', matchCase: false, ...p })
@@ -61,7 +62,7 @@ test('table def: rename column keeps OrigName; validation', () => {
   assert.equal(n.Columns[0].OrigName, 'id')
   assert.deepEqual(n.PrimaryKey, ['pk'])
   assert.equal(oldDef('', base).Columns[0].OrigName, 'id')
-  d.cols.push({ orig: '', name: 'PK', type: 'int', nullable: true, def: '', pk: false, extra: '' })
+  d.cols.push({ orig: '', name: 'pk', type: 'int', nullable: true, def: '', pk: false, extra: '' })
   assert.throws(() => newDef('', d), /Duplicate/)
 })
 
@@ -82,4 +83,13 @@ test('header tooltip and column definition', () => {
   assert.equal(columnTip(c), 'id\nint, not null, no default, primary key')
   assert.equal(columnTip({ ...c, PK: false, Nullable: true, HasDef: true, Default: '0', FK: { RefSchema: 's', RefTable: 'u', RefColumns: ['id'] } }), 'id\nint, nullable, default 0, foreign key to u(id)')
   assert.equal(columnDef(c), 'id int NOT NULL PRIMARY KEY')
+})
+
+test('a column sits right by its type, or without one by its values', () => {
+  const rows = (...l) => l.map((v) => ({ cells: [v] }))
+  assert.ok(numericColumn('INTEGER', 0, rows('abc')) && !numericColumn('TEXT', 0, rows('1', '2'))) // a type decides alone
+  assert.ok(numericColumn('', 0, rows('4673', '-1.50', '.5', '2e+20', null)))
+  assert.ok(!numericColumn('', 0, rows('1', 'n/a')) && !numericColumn('', 0, rows('1', '')) && !numericColumn('', 0, rows('2025-01-01')))
+  assert.ok(!numericColumn('', 0, rows(null, null)) && !numericColumn('', 0, [])) // nothing says it is a number
+  assert.ok(numericColumn('', 1, [{ cells: ['a', '7'] }, { cells: ['', ''], state: 'new' }])) // a new row has no values yet
 })

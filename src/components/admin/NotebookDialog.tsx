@@ -2,6 +2,7 @@
 // comment asks for a chart) and saved as one HTML or Markdown file. Only statements that read are run.
 import { useState } from 'react'
 import { api, saveBlob } from '../../utils/api'
+import { FIELD, LABEL } from '../tools/form'
 import { Dialog } from '../shell/Dialogs'
 import { Select } from '../shell/Select'
 import { ACTIONS, ROW, msg } from '../shell/ui'
@@ -19,11 +20,11 @@ export function NotebookDialog({ sid, text, title: initial, notify, onClose }: {
   }
   return (
     <Dialog title="Save a notebook report" onClose={onClose}>
-      <div className="text-ink-2 text-[12.5px] mb-2">The comment above a statement is its note, and <code>-- barchart x: a, y: b</code> asks for a chart. Statements that change data are not run.</div>
-      <div className={ROW}><label className="w-28 text-ink-2">Format</label><Select aria-label="Format" value={format} onChange={setFormat} options={[{ value: 'html', label: 'HTML' }, { value: 'markdown', label: 'Markdown' }]} /></div>
-      <div className={ROW}><label className="w-28 text-ink-2" htmlFor="nb-title">Title</label><input id="nb-title" className="flex-1" value={title} onChange={(e) => setTitle(e.target.value)} /></div>
+      <div className="text-ink-2 mb-2">The comment above a statement is its note, and <code>-- barchart x: a, y: b</code> asks for a chart. Statements that change data are not run.</div>
+      <div className={ROW}><label className={LABEL}>Format</label><Select className={FIELD} look="choice" aria-label="Format" value={format} onChange={setFormat} options={[{ value: 'html', label: 'HTML' }, { value: 'markdown', label: 'Markdown' }]} /></div>
+      <div className={ROW}><label className={LABEL} htmlFor="nb-title">Title</label><input id="nb-title" className={`${FIELD} font-sans text-body`} value={title} onChange={(e) => setTitle(e.target.value)} /></div>
       {err && <div className="text-del" role="alert">{err}</div>}
-      <div className={ACTIONS}><button onClick={onClose}>Cancel</button><button className="primary" disabled={busy} onClick={save}>{busy ? 'Running…' : 'Save report'}</button></div>
+      <div className={ACTIONS}><button onClick={onClose}>Cancel</button><button className="btn-primary" disabled={busy} onClick={save}>{busy ? 'Running…' : 'Save report'}</button></div>
     </Dialog>
   )
 }

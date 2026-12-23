@@ -3,9 +3,17 @@
 // so api.ts can ask too without importing the React components.
 export type PromptReq = { kind: 'prompt' | 'confirm'; title: string; text?: string; init: string; secret?: boolean; match?: string; ok?: string; no?: string; resolve: (v: string | null | boolean) => void }
 let pending: ((r: PromptReq | null) => void) | null = null
+let open: PromptReq | null = null // the one on screen
 let early: PromptReq[] = [] // asked before <Prompts/> mounted: shown once it registers, so no promise waits forever
 export const setPromptHost = (f: typeof pending) => { pending = f; if (f) { const q = early; early = []; q.forEach(f) } }
-const show = (r: PromptReq) => (pending ? pending(r) : early.push(r))
+const show = (r: PromptReq) => {
+  const { resolve } = r
+  r.resolve = (v) => { if (open === r) open = null; resolve(v) }
+  open = r
+  pending ? pending(r) : early.push(r)
+}
+// dropPrompt answers the open question with "no" and takes it down: the workspace that asked is gone (the browser's Back)
+export const dropPrompt = () => { const r = open; if (!r) return; early = early.filter((x) => x !== r); pending?.(null); r.resolve(r.kind === 'prompt' ? null : false) }
 export const ask = (title: string, init = '') => new Promise<string | null>((resolve) => show({ kind: 'prompt', title, init, resolve: resolve as PromptReq['resolve'] }))
 export const askSecret = (title: string) => new Promise<string | null>((resolve) => show({ kind: 'prompt', title, init: '', secret: true, resolve: resolve as PromptReq['resolve'] }))
 // ok names the action on the primary button (Delete, Kill, Discard; without it the button says Continue); no names the other

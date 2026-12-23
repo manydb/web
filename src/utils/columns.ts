@@ -1,0 +1,14 @@
+// The columns of a grid that are drawn: those in view, some px on each side, and a few that have to stay in the page.
+export type View = { left: number; width: number } // how far the grid is scrolled sideways, and how wide it is
+
+const AROUND = 320 // px drawn on each side of the view
+const SLACK = 160 // px the view may move before the columns are worked out again, so AROUND - SLACK is always drawn
+
+// moved: the view left what is drawn around old. A view that only got narrower is still covered.
+export const moved = (old: View, now: View) => now.left < old.left - SLACK || now.left + now.width > old.left + old.width + SLACK
+
+// columnsIn lists the indexes to draw, in order. keep: columns drawn wherever they are (the cursor's, the one with the focus).
+export function columnsIn(lefts: number[], widths: number[], view: View, keep: number[]): number[] {
+  const from = view.left - AROUND, to = view.left + view.width + AROUND
+  return lefts.flatMap((l, i) => ((l < to && l + widths[i] > from) || keep.includes(i) ? [i] : []))
+}

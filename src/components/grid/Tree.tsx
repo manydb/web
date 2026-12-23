@@ -1,16 +1,16 @@
 import { useState } from 'react'
-// Tree view of document values (MongoDB, Redis, DynamoDB).
+import { jsonTree, type JsonNode } from '../../utils/jsonText'
+// Tree view of document values (MongoDB, Redis, DynamoDB, Elasticsearch).
 
 
 export function Tree({ docs }: { docs: string[] }) {
-  return <div className="flex-1 overflow-auto px-4 py-3 text-[12px] font-mono" data-ctx="tree">{docs.map((d, i) => { let v: unknown = d; try { v = JSON.parse(d) } catch { /* plain text */ } return <Node key={i} k={`#${i + 1}`} v={v} open={docs.length <= 10} /> })}</div>
+  return <div className="flex-1 overflow-auto px-5 py-[18px] text-small font-mono" data-ctx="tree">{docs.map((d, i) => <Node key={i} k={`#${i + 1}`} v={jsonTree(d) ?? { leaf: JSON.stringify(d) }} open={docs.length <= 10} />)}</div>
 }
-function Node({ k, v, open }: { k: string; v: unknown; open?: boolean }) {
+function Node({ k, v, open }: { k: string; v: JsonNode; open?: boolean }) {
   const [shown, setShown] = useState(!!open) // a closed branch renders nothing inside it, so a large document costs only what is opened
-  if (v === null || typeof v !== 'object') return <div className="pl-4"><span className="text-ink-2">{k}: </span><span className={typeof v === 'string' ? 'text-new' : 'text-edit'}>{typeof v === 'string' ? JSON.stringify(v) : String(v)}</span></div>
-  const entries = Object.entries(v as object)
+  if ('leaf' in v) return <div className="pl-4"><span className="text-ink-2">{k}: </span><span className={v.leaf[0] === '"' ? 'text-new' : 'text-edit'}>{v.leaf}</span></div>
   return (
-    <details open={open} onToggle={(e) => setShown(e.currentTarget.open)} className="pl-4"><summary className="cursor-pointer"><span className="text-ink-2">{k} </span>{Array.isArray(v) ? `[${entries.length}]` : `{${entries.length}}`}</summary>
-      {shown && entries.map(([ek, ev]) => <Node key={ek} k={ek} v={ev} />)}</details>
+    <details open={open} onToggle={(e) => setShown(e.currentTarget.open)} className="pl-4"><summary className="cursor-pointer"><span className="text-ink-2">{k} </span>{v.list ? `[${v.items.length}]` : `{${v.items.length}}`}</summary>
+      {shown && v.items.map(([ek, ev], i) => <Node key={i} k={ek} v={ev} />)}</details>
   )
 }

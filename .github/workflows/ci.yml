@@ -1,7 +1,7 @@
 name: ci
 on:
   push:
-    branches: [main]
+    branches: [main, dev]
   pull_request:
 jobs:
   test:
@@ -10,8 +10,17 @@ jobs:
       # The two repositories sit side by side, as they do on a developer's machine.
       - uses: actions/checkout@v4
         with: { path: web }
+      # A feature may have an engine half that is not merged yet: the branch of the same name in manydb/engine when
+      # there is one, else its dev.
+      - id: engine
+        env:
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+        run: |
+          ref=dev
+          if [ "$BRANCH" != main ] && git ls-remote --exit-code https://github.com/manydb/engine "refs/heads/$BRANCH" >/dev/null; then ref="$BRANCH"; fi
+          echo "ref=$ref" | tee -a "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
-        with: { repository: manydb/engine, path: engine }
+        with: { repository: manydb/engine, path: engine, ref: "${{ steps.engine.outputs.ref }}" }
       - uses: actions/setup-node@v4
         with:
           node-version: 22

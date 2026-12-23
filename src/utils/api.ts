@@ -2,6 +2,7 @@ import { handoffPut, handoffTake, linkWithToken } from './links'
 import { confirm } from './prompts'
 import { logoutSteps } from './logout'
 import { openSessions } from './workspaces'
+import { movedTo, placeHeaders, show } from './showing'
 
 // Types use the Go field names of the db/config structs (the API serializes them as-is).
 const KEY = 'manydb-token'
@@ -44,10 +45,17 @@ export class ApiError extends Error {
 }
 
 // Requests that run user queries are tracked, so cancel_queries can abort whatever is in flight.
-const inflight = new Set<AbortController>()
+const inflight = new Map<AbortController, string>() // -> its path
 const CANCELLABLE = /^\/sessions\/[^/]+\/(exec|rows|count|explain)(\/|$)/
 export const inflightCount = () => inflight.size
-export function cancelInflight() { const n = inflight.size; inflight.forEach((c) => c.abort()); inflight.clear(); return n }
+// statementRuns: leaving the page cancels it, so the browser asks first. Not for rows and counts that only load a table.
+export const statementRuns = () => [...inflight.values()].some((p) => /\/exec(\/|$)/.test(p))
+export function cancelInflight() { const n = inflight.size; inflight.forEach((_, c) => c.abort()); inflight.clear(); return n }
+
+// RAN is sent once a statement ran or a change was sent, also one that failed or was cancelled: the server has added it to the history.
+export const RAN = 'manydb:ran'
+const RUNS = /^\/sessions\/[^/]+\/(exec(\/stream)?|apply)$/
+const ran = (path: string) => { if (RUNS.test(path)) window.dispatchEvent(new Event(RAN)) }
 
 // ETag of the last GET per path (the connection list's version: PUT /connections sends it back as If-Match).
 export const etags: Record<string, string> = {}
@@ -55,25 +63,44 @@ export const etags: Record<string, string> = {}
 export async function api<T = any>(method: string, path: string, body?: unknown, signal?: AbortSignal, headers?: Record<string, string>): Promise<T> {
   let own: AbortController | undefined
   if (method === 'POST' && CANCELLABLE.test(path)) {
-    own = new AbortController(); inflight.add(own)
+    own = new AbortController(); inflight.set(own, path)
     signal?.addEventListener('abort', () => own!.abort())
     signal = own.signal
   }
-  try { return await send<T>(method, path, body, signal, headers) } finally { if (own) inflight.delete(own) }
+  try { return await send<T>(method, path, body, signal, headers) } finally { if (own) inflight.delete(own); ran(path) }
 }
 
+// signedOut announces that the password login has ended (12 hours, or another sign-in): main.tsx asks for the password over the page
+function signedOut(path: string, status: number, body: any) { if (status === 401 && body?.login && path !== '/login' && path !== '/meta') window.dispatchEvent(new Event('manydb:signin')) }
+// told announces that a session is on another database or schema than this page shows (Workspace.tsx answers)
+function told(path: string, body: any) { const m = movedTo(path, body); if (m) window.dispatchEvent(new CustomEvent('manydb:moved', { detail: m })) }
+
+// NoAnswer: manydb itself did not answer. The browser's own words ("Failed to fetch", "Load failed") say nothing to anybody.
+export class NoAnswer extends Error {}
+const cut = (path: string) => (e: unknown): never => {
+  throw e instanceof TypeError ? new NoAnswer(`The manydb server does not answer: it was stopped, or the network is down.${/\/exec(\/|$)/.test(path) ? ' If the statement was under way, look whether it ran before you run it again.' : ''}`) : e
+}
+const reach = (path: string, init: RequestInit) => fetch('/api' + path, init).catch(cut(path))
+
+// troubled announces that a statement ran but could not be written to the history (Workspace.tsx shows it). A moment later: "saved" and
+// the like come right after the answer, and there is one message line.
+export function troubled(d: any) { if (d?.trouble) setTimeout(() => window.dispatchEvent(new CustomEvent('manydb:trouble', { detail: d.trouble })), 100) }
+
 async function send<T>(method: string, path: string, body?: unknown, signal?: AbortSignal, headers?: Record<string, string>): Promise<T> {
-  const res = await fetch('/api' + path, {
+  const res = await reach(path, {
     method, signal,
-    headers: { Authorization: 'Bearer ' + token(), ...(body instanceof FormData ? {} : { 'Content-Type': 'application/json' }), ...headers },
+    headers: { Authorization: 'Bearer ' + token(), ...(body instanceof FormData ? {} : { 'Content-Type': 'application/json' }), ...placeHeaders(path), ...headers },
     body: body === undefined ? undefined : body instanceof FormData ? body : JSON.stringify(body),
   })
   const tag = res.headers.get('ETag')
   if (tag && method === 'GET') etags[path] = tag
-  const text = await res.text() // an aborted or truncated body throws here instead of becoming {}
+  const text = await res.text().catch(cut(path)) // an aborted or truncated body throws here instead of becoming {}
   let data: any = {}
   if (text) { try { data = JSON.parse(text) } catch (e) { if (res.ok) throw e } }
   if (res.status === 423) window.dispatchEvent(new Event('manydb:lock')) // the server is locked (another tab, or a restart): show the lock (Lock.tsx LOCK_EVENT)
+  told(path, data)
+  troubled(data)
+  signedOut(path, res.status, data)
   if (!res.ok) throw new ApiError(res.status, data.error ?? res.statusText, data)
   return data as T
 }
@@ -82,27 +109,28 @@ async function send<T>(method: string, path: string, body?: unknown, signal?: Ab
 // carry the bearer token, so this reads the body itself. An error before the stream starts is the usual JSON error (ApiError).
 export async function stream(method: string, path: string, body: unknown, onEvent: (name: string, data: any) => void, signal?: AbortSignal): Promise<void> {
   let own: AbortController | undefined
-  if (method === 'POST' && CANCELLABLE.test(path)) { own = new AbortController(); inflight.add(own); signal?.addEventListener('abort', () => own!.abort()); signal = own.signal }
+  if (method === 'POST' && CANCELLABLE.test(path)) { own = new AbortController(); inflight.set(own, path); signal?.addEventListener('abort', () => own!.abort()); signal = own.signal }
   try {
-    const res = await fetch('/api' + path, { method, signal, headers: { Authorization: 'Bearer ' + token(), 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) })
+    const res = await reach(path, { method, signal, headers: { Authorization: 'Bearer ' + token(), 'Content-Type': 'application/json', ...placeHeaders(path) }, body: body === undefined ? undefined : JSON.stringify(body) })
     if (!res.ok) {
       const text = await res.text(); let data: any = {}
       try { data = JSON.parse(text) } catch { /* not JSON */ }
+      told(path, data); signedOut(path, res.status, data)
       throw new ApiError(res.status, data.error ?? res.statusText, data)
     }
     const rd = res.body!.getReader(), dec = new TextDecoder()
     let buf = ''
     for (;;) {
-      const { value, done } = await rd.read()
+      const { value, done } = await rd.read().catch(cut(path))
       if (done) break
       buf += dec.decode(value, { stream: true })
       for (let at = buf.indexOf('\n\n'); at >= 0; at = buf.indexOf('\n\n')) {
         const block = buf.slice(0, at); buf = buf.slice(at + 2)
         const name = /^event: (.*)$/m.exec(block)?.[1] ?? 'message', data = /^data: (.*)$/m.exec(block)?.[1]
-        if (data !== undefined) onEvent(name, JSON.parse(data))
+        if (data !== undefined) { const d = JSON.parse(data); if (name === 'end') told(path, d); onEvent(name, d) }
       }
     }
-  } finally { if (own) inflight.delete(own) }
+  } finally { if (own) inflight.delete(own); ran(path) }
 }
 
 // decodeName undoes a percent-encoded file name; a raw name with a stray % (100%.csv) is used as it is.
@@ -110,10 +138,10 @@ function decodeName(n: string) { try { return decodeURIComponent(n) } catch { re
 
 // download posts a request (a GET when there is no body) whose answer is a file and returns it with the name the server chose.
 export async function download(path: string, body?: unknown): Promise<{ blob: Blob; name: string }> {
-  const res = await fetch('/api' + path, { method: body === undefined ? 'GET' : 'POST', headers: { Authorization: 'Bearer ' + token(), 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) })
+  const res = await reach(path, { method: body === undefined ? 'GET' : 'POST', headers: { Authorization: 'Bearer ' + token(), 'Content-Type': 'application/json', ...placeHeaders(path) }, body: body === undefined ? undefined : JSON.stringify(body) })
   if (!res.ok) {
     let msg = res.statusText
-    try { msg = (await res.json()).error ?? msg } catch { /* not JSON */ }
+    try { const b = await res.json(); msg = b.error ?? msg; signedOut(path, res.status, b) } catch { /* not JSON */ }
     throw new ApiError(res.status, msg, {})
   }
   const m = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(res.headers.get('Content-Disposition') ?? '')
@@ -124,6 +152,10 @@ export async function download(path: string, body?: unknown): Promise<{ blob: Bl
 export function beacon(path: string) {
   try { fetch('/api' + path, { method: 'DELETE', keepalive: true, headers: { Authorization: 'Bearer ' + token(), 'Content-Type': 'application/json' } }).catch(() => {}) } catch { /* nothing to do */ }
 }
+
+// SavedRef names a saved query: the one a query tab was opened from or saved to. Path is its file, Folder/Name what the user calls it.
+export type SavedRef = { Path: string; Name: string; Folder: string; Shared?: boolean }
+export const encPath = (p: string) => p.split('/').map(encodeURIComponent).join('/')
 
 // postQuery saves a query; when the name is taken it asks before replacing it (the server answers 409 {exists}).
 export async function postQuery(path: string, body: Record<string, unknown>) {
@@ -152,6 +184,7 @@ export const qs = (o: Record<string, string | number | undefined>) =>
 export type SSH = { Host: string; Port: number; User: string; Key: string; Password: string; ProxyJump?: string }
 export type Connection = {
   Name: string; Driver: string; Host: string; Port?: number; User?: string; Password?: string; PasswordCmd?: string
+  Keychain?: string // the OS keychain entry that holds the passwords; 'new' asks the server for one; '' = not used
   Database?: string; Tag?: string; Color?: string; SafeMode?: string; Group?: string; SSLMode?: string; Encoding?: string
   SSLCA?: string; SSLCert?: string; SSLKey?: string; SocksProxy?: string; IAMAuth?: boolean; Bootstrap?: string[] | null
   Options?: Record<string, string>; SSH?: SSH | null
@@ -163,26 +196,38 @@ export type Caps = {
   Schemas: boolean; Indexes: boolean; Triggers: boolean; ForeignKeys: boolean; Views: boolean; MatViews: boolean
   Functions: boolean; Sequences: boolean; Transactions: boolean; Document: boolean; Editor: string; Dialect: string
   DatabaseNoun: string; Types: string[] | null; ReorderColumns?: boolean; ProcessList?: boolean; Users?: boolean
+  NoEdit?: boolean; NoDesign?: boolean; NoBulkUpdate?: boolean; NoDrop?: boolean; NoDatabases?: boolean; NoSchemaDDL?: boolean; NoDropKinds?: string[] | null; Explain?: string
+  Cascade?: boolean; CloneNote?: string
+  ObjectLimit?: number // the object list stops at this many (0 = it holds all); see utils/cutlist
+  QueryBuilder?: boolean // an engine whose SELECT the query builder writes
 }
+
+// documentJSON is db.DocumentJSON: the engines whose rows are whole documents in JSON exports and imports.
+export const documentJSON = (caps: Pick<Caps, 'Dialect'>) => caps.Dialect === 'mongo' || caps.Dialect === 'partiql'
 export type SessionInfo = {
   id: string; name: string; driver: string; caps: Caps; serverInfo: string; database: string; schema: string
   level: string; levelLabel: string; rowLimit: number; color: string; tag: string; encoding?: string
   readOnly?: boolean; open?: OpenTarget | null; pinnable?: boolean
   host?: string; port?: number; user?: string; sslMode?: string; ssh?: boolean
+  place?: string // a mark of the server, account or file the connection leads to; equal marks = the same place
 }
-export type ObjRef = { Schema: string; Name: string; Kind: string }
+export type ObjRef = { Schema: string; Name: string; Kind: string; Args?: string /* PostgreSQL functions: "(a integer)", which tells overloads apart */ }
 export type DbObject = ObjRef & { Detail: string }
+// findObjects asks the server for the objects whose name holds text (Caps.ObjectLimit). More: stopped at the limit; Partial: not every name was looked at.
+export type Found = { Objects: DbObject[]; More: boolean; Partial: boolean }
+export const findObjects = (sid: string, text: string, limit: number, signal?: AbortSignal) => api<Found>('GET', `/sessions/${sid}/objects/find` + qs({ text, limit }), undefined, signal)
 export type Column = { Name: string; Type: string; Nullable: boolean; Default: string; HasDef: boolean; PK: boolean; Extra: string; FK: { Columns?: string[]; RefSchema: string; RefTable: string; RefColumns: string[] } | null }
 export type Filter = { Column: string; Op: string; Value: string; Enabled: boolean }
 export type FilterSet = { Filters: Filter[]; Or: boolean }
 export type Sort = { Column: string; Desc: boolean }
-export type ResultCol = { name: string; type: string; pk?: boolean }
+export type ResultCol = { name: string; type: string; pk?: boolean; auto?: boolean; id?: string } // auto: the server gives a new row its value; id: tells two result columns of one name apart (columnIds)
 export type ResultData = {
   resultId?: string; columns: ResultCol[]; cells: (string | null)[][]; docs?: string[]; affected: number
   hasRows: boolean; message?: string; durationMs: number; truncated: boolean; editable: boolean
+  unordered?: string // a table page without a fixed order: what to tell the user
   table?: { schema: string; name: string; pk: string[] } // exec results: the table an editable SELECT reads
 }
-export type ExecItem = ResultData & { stmt: string; label?: string; error?: string; noticeId?: string; pageSize?: number; pinned?: boolean }
+export type ExecItem = ResultData & { stmt: string; label?: string; error?: string; noticeId?: string; cursor?: string; pageSize?: number; pinned?: boolean; db?: string } // db: the database the workspace was on after the run
 export type Meta = {
   drivers: string[]; sslModes: string[]; safeModes: string[]; operators: Record<string, string[]>
   config: { general: Record<string, any>; editor: Record<string, any>; table: Record<string, any>; sidebar: Record<string, any>; csv: { Delimiter: string; Quote: string; LineBreak: string; Decimal: string; NullAs?: string; QuoteMode?: string } }
@@ -223,15 +268,18 @@ export async function watchJob(sid: string, id: string, onSnap: (j: Job) => void
   return j
 }
 export type Gate = { confirm: boolean; password: boolean }
-export type Plan = { planId: string; statements: { display: string; readOnly: boolean }[]; gate: Gate; transactions: boolean; levelLabel: string }
+export type Plan = { planId: string; statements: { display: string; readOnly: boolean }[]; gate: Gate; transactions: boolean; levelLabel: string; warnings?: string[]
+  // then: what the workspace does with the open tabs once the plan is applied. Set by the page that asked for the plan, not by the engine:
+  // a table that is deleted has no tab any more, and a renamed one keeps its tab under the new name
+  then?: { dropped?: ObjRef[]; droppedSchema?: string; renamed?: [ObjRef, string] } }
 export type Special = { $: 'null' | 'default' | 'empty' } | { $expr: string; $advanced?: 'true' }
 export type Val = string | null | Special
 
 // switchSchema makes name the session's current schema (both UIs' sidebar switch) and answers the new session info
-export const switchSchema = (sid: string, name: string) => api<SessionInfo>('POST', `/sessions/${sid}/schema`, { name })
-export const keyOf = (r: ObjRef) => (r.Schema ? r.Schema + '.' + r.Name : r.Name) // sidebar pins, like the TUI
+export const switchSchema = (sid: string, name: string) => api<SessionInfo>('POST', `/sessions/${sid}/schema`, { name }).then((i) => { show(sid, i); return i })
+export { keyOf } from './links'
 export const recentKey = (r: ObjRef) => r.Schema + '.' + r.Name // recents and table state, like the TUI
-export const sameRef = (a: ObjRef, b: ObjRef) => a.Schema === b.Schema && a.Name === b.Name && a.Kind === b.Kind
+export const sameRef = (a: ObjRef, b: ObjRef) => a.Schema === b.Schema && a.Name === b.Name && a.Kind === b.Kind && (a.Args ?? '') === (b.Args ?? '')
 
 // clip shortens long values for one-line places (toasts, the changeset, tooltips); the popover shows the whole thing.
 export const clip = (s: string, n = 120) => (s.length > n ? s.slice(0, n - 1).replace(/\s+\S*$/, '') + '…' : s)
@@ -240,7 +288,7 @@ export const clip = (s: string, n = 120) => (s.length > n ? s.slice(0, n - 1).re
 export type DbUser = { Name: string; Host: string; Attrs: string[] | null; Limits?: Record<string, number> | null; Grants: { Object: string; Privs: string[]; Columns?: string[] | null }[] | null }
 export type BoardVar = { Name: string; Label: string; Default: string; Options: string[] | null }
 export type BoardPanel = { Title: string; Kind: string; Query: string; Chart: string; Target?: string; RefreshOn?: string; Table?: string; var?: string; options?: string[] | null; format?: string; default?: string }
-export type BoardInfo = { name: string; refreshSecs: number; connection?: string; vars: BoardVar[]; panels: BoardPanel[]; error: string }
+export type BoardInfo = { name: string; refreshSecs: number; connection?: string; vars: BoardVar[]; panels: BoardPanel[]; error: string; shared?: boolean }
 export type PanelOut = { title: string; kind: string; number?: string; error?: string; result?: ResultData; labels: string[]; values: number[]; series?: { name: string; values: number[] }[] }
 export type ItemGroup = { name: string; items: string[] }
 export type PluginInfo = { name: string; contexts: string[]; output: string; error: string; key?: string; js?: boolean }

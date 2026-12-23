@@ -1,5 +1,5 @@
 // A standalone SQL viewer: .sql files opened without a connection, read only. Reached by Open file on the connection list.
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import CodeMirror from '@uiw/react-codemirror'
@@ -25,16 +25,19 @@ export function SqlViewer() {
   const add = (f: File | null) => { if (f) { addViewerFile(f); bump((n) => n + 1) } }
   useKeymap(meta.data?.keymap, ['open_file', 'open_recent'], (a) => { if (a === 'open_file') openSqlFile().then(add); else setRecent(true) })
   const close = (i: number) => { files = files.filter((_, j) => j !== i); current = Math.max(0, Math.min(current, files.length - 1)); bump((n) => n + 1) }
-  const f = files[current]
+  const f = files[current], strip = useRef<HTMLDivElement>(null)
+  useEffect(() => { strip.current?.children[current]?.scrollIntoView({ block: 'nearest', inline: 'nearest' }) }, [f]) // a file just opened may be past the edge of a narrow window
   return (
     <div className="flex flex-col h-full">
       <div className="toolbar bg-canvas">
-        <button onClick={() => nav({ to: '/' })}>Connections</button>
+        <div className="tool-group"><button onClick={() => nav({ to: '/' })}>Connections</button></div>
+        <div className="tool-group">
         <button onClick={() => openSqlFile().then(add)}>Open file…</button>
         <button onClick={() => setRecent(true)}>Recent…</button>
-        <span className="text-ink-2 text-[12px]">Read only, no connection. Open the file from a workspace to run it.</span>
+        </div>
+        <div className="tool-group"><span className="text-ink-2 text-small">Read only, no connection. Open the file from a workspace to run it.</span></div>
       </div>
-      <div role="tablist" aria-label="Open files" className="flex h-8 text-[12px] border-b border-rule overflow-x-auto [scrollbar-width:none] bg-canvas font-mono">
+      <div ref={strip} role="tablist" aria-label="Open files" className="flex flex-none h-9 text-small border-b border-rule overflow-x-auto [scrollbar-width:none] bg-panel font-mono">
         {files.map((x, i) => (
           <div key={x.name + i} role="tab" aria-selected={i === current} tabIndex={i === current ? 0 : -1}
             onKeyDown={(e) => { // Enter/Space select, arrows move between files, Delete closes
@@ -44,13 +47,13 @@ export function SqlViewer() {
               if (e.key === 'ArrowRight') go(i + 1); else if (e.key === 'ArrowLeft') go(i - 1); else if (e.key === 'Enter' || e.key === ' ') go(i); else if (e.key === 'Delete') close(i); else return
               e.preventDefault()
             }}
-            className={`group flex items-center gap-2 pl-3.5 pr-2.5 cursor-pointer whitespace-nowrap border-r border-rule ${i === current ? 'text-ink bg-panel shadow-[inset_0_-2px_0_var(--accent)]' : 'text-ink-2 hover:text-ink hover:bg-panel'}`} onClick={() => { current = i; bump((n) => n + 1) }}>
-            {x.name}<button className="btn-ghost" aria-label={`Close ${x.name}`} onClick={(e) => { e.stopPropagation(); close(i) }}><Icon n="x" /></button>
+            className={`group flex items-center gap-2 pl-3.5 pr-1.5 cursor-pointer whitespace-nowrap border-r border-rule ${i === current ? 'text-ink bg-canvas shadow-[inset_0_2px_0_var(--accent)]' : 'text-ink-2 hover:text-ink hover:bg-hover'}`} onClick={() => { current = i; bump((n) => n + 1) }}>
+            {x.name}<button className="btn-ghost btn-icon" aria-label={`Close ${x.name}`} onClick={(e) => { e.stopPropagation(); close(i) }}><Icon n="x" /></button>
           </div>
         ))}
       </div>
-      {f ? <div className="flex-1 min-h-0 overflow-auto" data-ctx="editor"><CodeMirror key={current + f.name} value={f.text} height="100%" theme={cmTheme} editable={false} extensions={[sql({ dialect: StandardSQL }), EditorState.readOnly.of(true)]} basicSetup={{ lineNumbers: true, foldGutter: true }} /></div>
-        : <div className="px-8 py-14 max-w-[46ch] text-ink-2 text-[15px] leading-normal">Open a .sql file to read it here.</div>}
+      {f ? <div className="flex-1 min-h-0 overflow-auto" data-ctx="editor"><CodeMirror key={current + f.name} value={f.text} className="h-full" height="100%" theme={cmTheme} editable={false} extensions={[sql({ dialect: StandardSQL }), EditorState.readOnly.of(true)]} basicSetup={{ lineNumbers: true, foldGutter: true }} /></div>
+        : <div className="px-8 py-14 max-w-[46ch] text-title leading-normal">Open a .sql file to read it here.</div>}
       {recent && <RecentDialog onClose={() => setRecent(false)} onPick={(e) => openRecentFile(e).then(add)} />}
     </div>
   )

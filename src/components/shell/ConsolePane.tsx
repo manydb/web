@@ -14,7 +14,7 @@ function highlight(sql: string): ReactNode[] {
   let last = 0
   for (const m of sql.matchAll(KW)) {
     out.push(sql.slice(last, m.index))
-    out.push(<span key={m.index} className={m[1] ? 'text-accent font-semibold' : m[2] ? 'text-new' : m[3] ? 'text-ink-3 italic' : 'text-edit'}>{m[0]}</span>)
+    out.push(<span key={m.index} className={m[1] ? 'text-syn-keyword' : m[2] ? 'text-syn-string' : m[3] ? 'text-syn-comment italic' : 'text-syn-number'}>{m[0]}</span>)
     last = m.index! + m[0].length
   }
   out.push(sql.slice(last))
@@ -70,20 +70,20 @@ export function ConsolePane({ conn, items, notify, onClose }: { conn: string; it
   const run = (a: string, text: string) => (a === 'find' ? document.getElementById('console-find')?.focus() : a === 'copy' ? copy(text) : a === 'errors_only' ? setErrs((v) => !v) : clear())
   const list: MenuItem[] = items?.length ? items : [{ label: 'Find…', action: 'find' }, { label: 'Copy line', action: 'copy' }, { label: 'Errors only', action: 'errors_only' }, { label: 'Clear', action: 'clear_console' }]
   return (
-    <div className="relative h-[clamp(96px,var(--con-h,200px),60vh)] flex-none border-t border-rule flex flex-col bg-canvas font-mono" data-ctx="console" role="region" aria-label="Console log">
+    <div className="relative h-[clamp(96px,var(--con-h,200px),60vh)] flex-none border-t border-rule flex flex-col bg-canvas" data-ctx="console" role="region" aria-label="Console log">
       <Splitter pane="con" edge="top" label="Resize the console" />
-      <div className="toolbar bg-canvas"><strong className="font-medium">Console</strong>
-        <input id="console-find" className="flex-1 min-w-[8em] max-w-[22em] text-[12px] py-0" aria-label="Find in the console" placeholder="Find" value={find} onChange={(e) => setFind(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape' && find) { e.stopPropagation(); setFind('') } }} />
+      <div className="toolbar bg-panel"><strong className="font-semibold">Console</strong>
+        <label className="flex-1 min-w-[8em] max-w-[22em] flex items-center gap-1.5 h-7 px-2 rounded-md bg-canvas border border-rule text-ink-3 focus-within:border-ink"><Icon n="search" /><input id="console-find" className="flex-1 min-w-0 border-0 bg-transparent p-0 font-sans text-body text-ink focus-visible:outline-none" aria-label="Find in the console" placeholder="Find" value={find} onChange={(e) => setFind(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape' && find) { e.stopPropagation(); setFind('') } }} /></label>
         <button className={`btn-ghost ${errs ? 'btn-on' : ''}`} aria-pressed={errs} onClick={() => setErrs(!errs)}>Errors only</button>
         <span className="flex-1" />
         <button className="btn-ghost" onClick={clear}>Clear</button>
-        <button className="btn-ghost" onClick={onClose} aria-label="Close"><Icon n="x" /></button></div>
-      <div ref={end} className="overflow-auto flex-1 px-3 py-1.5 text-[12px]">
-        {lines.map((l, i) => <div key={i} ref={i === at ? rowRef : undefined} {...(i === at && sel >= 0 ? { 'data-sel': '' } : {})} className={`group/l flex items-start gap-2 whitespace-pre-wrap wrap-anywhere py-px hover:bg-panel ${i === at && sel >= 0 ? 'bg-panel shadow-[inset_2px_0_0_var(--accent)]' : ''}`} onContextMenu={(e) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, text: l.text }) }}>
+        <button className="btn-ghost btn-icon" onClick={onClose} aria-label="Close"><Icon n="x" /></button></div>
+      <div ref={end} className="overflow-auto overscroll-contain flex-1 py-1.5 text-small">
+        {lines.map((l, i) => <div key={i} ref={i === at ? rowRef : undefined} {...(i === at && sel >= 0 ? { 'data-sel': '' } : {})} className={`group/l flex items-start gap-2 whitespace-pre-wrap wrap-anywhere px-3 py-px font-mono hover:bg-hover ${i === at && sel >= 0 ? 'bg-tint' : ''}`} onContextMenu={(e) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, text: l.text }) }}>
           <span className="flex-1 min-w-0"><span className="text-ink-3 select-none">{new Date(l.time).toLocaleTimeString()} </span>{mark(l.text)}</span>
-          <button className="btn-ghost text-[11px] px-1 opacity-0 group-hover/l:opacity-100 focus-visible:opacity-100" aria-label="Copy this line" onClick={() => copy(l.text)}>Copy</button></div>)}
-        {q.data?.length === 0 && <div className="text-ink-2">Statements sent to the database show up here.</div>}
-        {!!q.data?.length && !lines.length && <div className="text-ink-2">No line matches.</div>}
+          <button className="btn-ghost py-0 font-sans text-caption leading-4 opacity-0 group-hover/l:opacity-100 focus-visible:opacity-100" aria-label="Copy this line" onClick={() => copy(l.text)}>Copy</button></div>)}
+        {q.data?.length === 0 && <div className="px-3 text-ink-2">Statements sent to the database show up here.</div>}
+        {!!q.data?.length && !lines.length && <div className="px-3 text-ink-2">No line matches.</div>}
       </div>
       {menu && <TabMenu x={menu.x} y={menu.y} label="Console" onClose={() => setMenu(null)} items={list.map((it): [string, () => void] => [it.label, () => run(it.action, menu.text)])} />}
     </div>

@@ -3,6 +3,7 @@ import { useRef, useState } from 'react'
 import { Dialog } from '../shell/Dialogs'
 import { Select } from '../shell/Select'
 import { ACTIONS, ROW, msg } from '../shell/ui'
+import { FIELD, HINT, LABEL } from '../tools/form'
 
 export const PARAM_FORMATS: [string, string][] = [['colon', ':name'], ['dollar', '$name'], ['at', '@name'], ['brace', '${name}'], ['mustache', '{{name}}'], ['question', '? (by position)']]
 
@@ -18,12 +19,12 @@ export function VariablesDialog({ names: first, init, format: first_fmt, onForma
   return (
     <Dialog title="Query parameters" onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); onRun(vals, format) }}>
-        <div className={ROW}><label className="w-32 text-ink-2">Format</label><Select aria-label="Parameter format" value={format} onChange={pick} options={PARAM_FORMATS.map(([value, label]) => ({ value, label }))} /></div>
-        {names.length === 0 && <div className="text-ink-2 text-[12.5px]">The text has no parameters in this format.</div>}
+        <div className={ROW}><label className={LABEL}>Format</label><Select className={FIELD} look="choice" aria-label="Parameter format" value={format} onChange={pick} options={PARAM_FORMATS.map(([value, label]) => ({ value, label }))} /></div>
+        {names.length === 0 && <div className="text-ink-2 text-body">The text has no parameters in this format.</div>}
         {names.map((n, i) => (
-          <div key={n} className={ROW}><label className="w-32 text-ink-2 truncate" title={n}>{n}</label><input autoFocus={i === 0} className="flex-1 min-w-0" aria-label={n} value={vals[n] ?? ''} onChange={(e) => setVals({ ...vals, [n]: e.target.value })} /></div>
+          <div key={n} className={ROW}><label className={`${LABEL} font-mono text-small truncate`} title={n}>{n}</label><input autoFocus={i === 0} className={FIELD} aria-label={n} value={vals[n] ?? ''} onChange={(e) => setVals({ ...vals, [n]: e.target.value })} /></div>
         ))}
-        <div className="text-ink-2 text-[12px]">Numbers and NULL are used as they are; anything else is quoted.</div>
+        <div className={HINT}>Numbers and NULL are used as they are; anything else is quoted.</div>
         {err && <div className="text-del mt-1">{err}</div>}
         <div className={ACTIONS}><button type="button" onClick={onClose}>Cancel</button><button type="submit" className="btn-primary" disabled={names.length === 0}>Run</button></div>
       </form>

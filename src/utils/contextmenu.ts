@@ -2,11 +2,12 @@
 import type { Column } from './api'
 
 export type MenuItem = { label: string; action: string; when?: string; ui?: string; why?: string }
-export type MenuEnv = { editable?: boolean }
+export type MenuEnv = { editable?: boolean; caps?: Record<string, unknown> }
 
-// holds evaluates the ';'-separated predicates the web can know about; kinds and caps do not occur in grid menus
+// holds evaluates the ';'-separated predicates the web can know about; kinds do not occur in grid menus
 export function holds(it: MenuItem, env: MenuEnv): boolean {
-  return (it.when ?? '').split(';').map((p) => p.trim()).filter(Boolean).every((p) => (p === 'editable' ? !!env.editable : true))
+  return (it.when ?? '').split(';').map((p) => p.trim()).filter(Boolean).every((p) => (p === 'editable' ? !!env.editable
+    : p.startsWith('!cap:') ? !env.caps?.[p.slice(5)] : p.startsWith('cap:') ? !!env.caps?.[p.slice(4)] : true))
 }
 // menuItems: the entries to show, in list order; the ones only the terminal can do stay, greyed out with the reason
 export function menuItems(list: MenuItem[] | undefined, env: MenuEnv): (MenuItem & { disabled?: boolean })[] {

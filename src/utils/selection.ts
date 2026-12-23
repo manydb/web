@@ -1,6 +1,6 @@
 // Copy the selected cell rectangle in any of the seven "Copy as" formats, and a whole column.
 // @ts-ignore: node --test (web/test) needs the .ts extension that tsc refuses
-import { formatRows, type CopyFormat } from './copy.ts'
+import { clipCell, formatRows, keepCopy, type CopyFormat } from './copy.ts'
 import type { Meta, ResultCol } from './api'
 
 export type Rect = { r0: number; r1: number; c0: number; c1: number }
@@ -18,7 +18,19 @@ export function cellsAs(fmt: CopyFormat, rect: Rect, cols: ResultCol[], cell: (r
 
 // one value per line; NULL shows as NULL, like Copy cells
 export function columnText(n: number, c: number, cell: (r: number, c: number) => string | null): string {
-  const out: string[] = []
-  for (let r = 0; r < n; r++) out.push(cell(r, c) ?? 'NULL')
-  return out.join('\n')
+  const out: (string | null)[][] = []
+  for (let r = 0; r < n; r++) out.push([cell(r, c)])
+  return keepCopy(out.map(([v]) => clipCell(v)).join('\n'), out)
+}
+
+// columnIds names each result column once: a join returns two "id" columns, the second is "id (2)". The grid, its sort and
+// its menus address columns by these, so an action never lands on the first column of that name.
+export function columnIds(names: string[]): string[] {
+  const used = new Set(names), seen = new Set<string>()
+  return names.map((n) => {
+    let id = n
+    for (let k = 2; seen.has(id); k++) if (!used.has(`${n} (${k})`)) id = `${n} (${k})`
+    seen.add(id)
+    return id
+  })
 }

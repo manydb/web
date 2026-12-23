@@ -10,9 +10,19 @@ export function linkWithToken(url: string, token: string): string {
 
 const enc = (s: string) => encodeURIComponent(s)
 
-// tableLink: /s/<sid>/t/<schema>/<table>?filter=<json FilterSet>; a schema-less engine uses "-" for the schema segment.
-export function tableLink(sid: string, schema: string, table: string, filter?: unknown): string {
-  return `/s/${enc(sid)}/t/${enc(schema || '-')}/${enc(table)}` + (filter ? `?filter=${enc(JSON.stringify(filter))}` : '')
+// tableLink: /s/<sid>/t/<schema>/<table>?db=<database>&filter=<json FilterSet>; a schema-less engine uses "-" for the schema segment.
+// The database is part of it: by the time the link is opened the session may be on another one with a table of the same name.
+export function tableLink(sid: string, schema: string, table: string, database: string, filter?: unknown): string {
+  return `/s/${enc(sid)}/t/${enc(schema || '-')}/${enc(table)}` + [database && `db=${enc(database)}`, filter && `filter=${enc(JSON.stringify(filter))}`].filter(Boolean).map((p, i) => (i ? '&' : '?') + p).join('')
+}
+
+// keyOf names an object in pins, groups and marks, as the terminal's objKey does (both write the same state file). An Oracle trigger can have the name of a table, so the kind is in its key.
+export const keyOf = (r: { Schema: string; Name: string; Kind: string }) => (r.Schema ? r.Schema + '.' : '') + r.Name + (r.Kind === 'package' || r.Kind === 'trigger' ? ` (${r.Kind})` : '')
+
+// refOfKey reads a stored "schema.name" back. A schema may hold a dot itself, so the longest known schema wins; without one it is the first dot.
+export function refOfKey(key: string, schemas: string[]): { Schema: string; Name: string } {
+  const known = schemas.filter((s) => key.startsWith(s + '.')).sort((a, b) => b.length - a.length)[0], at = known === undefined ? key.indexOf('.') : known.length
+  return { Schema: key.slice(0, Math.max(0, at)), Name: key.slice(at + 1) }
 }
 
 // queryLink: /s/<sid>/q/<saved query path>, the path keeping its slashes.
@@ -46,3 +56,6 @@ export function handoffTake(st: StorageLike, now = Date.now()): string {
   st.removeItem(HANDOFF_KEY)
   try { const v = JSON.parse(raw); return v && typeof v.t === 'string' && now - Number(v.at) < 15_000 ? v.t : '' } catch { return '' }
 }
+
+// reloaded: this page was reloaded (F5), not opened by a link
+export const reloaded = (): boolean => (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.type === 'reload'

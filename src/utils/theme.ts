@@ -27,18 +27,25 @@ export function themedHex(c?: string): string | undefined {
   return (n && getComputedStyle(document.documentElement).getPropertyValue(`--c-${n}`).trim()) || c || undefined
 }
 
-/** onAccent is a text colour readable on the colour hex (#rrggbb): near-black on a light one, near-white on a dark one. */
+/** onAccent is the text colour that reads best on the colour hex (#rrggbb): near-black or near-white, whichever has the higher WCAG contrast. */
 export function onAccent(hex: string) {
   const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim())
   if (!m) return undefined
-  const [r, g, b] = [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16) / 255)
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.45 ? '#1e1f23' : '#f6f5f1'
+  const [r, g, b] = [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16) / 255).map((x) => (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4))
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.187 ? '#16161e' : '#f6f5f1' // 0.187: both read equally well
 }
 
 // applyTheme sets data-theme from theme.name (the server resolves named palettes to dark | light | auto; auto follows
 // prefers-color-scheme), the colour overrides, and the [web] font size and line height on the root.
+let applied = '' // what the page wears now: a change of it repaints at once, with every colour transition off for that frame
 export function applyTheme(t: Meta['theme'] | undefined, web?: Meta['web']) {
   const root = document.documentElement
+  const sig = JSON.stringify([t?.Name, t?.Colors])
+  if (applied && applied !== sig) {
+    root.setAttribute('data-theme-switch', '')
+    requestAnimationFrame(() => requestAnimationFrame(() => root.removeAttribute('data-theme-switch')))
+  }
+  applied = sig
   if (t?.Name === 'light' || t?.Name === 'dark') root.dataset.theme = t.Name
   else delete root.dataset.theme
   for (const [k, vars] of Object.entries(VARS)) {
@@ -54,6 +61,18 @@ export function applyTheme(t: Meta['theme'] | undefined, web?: Meta['web']) {
   root.classList.toggle('scrollbars-auto', !!web?.autoHideScrollbars)
   web?.fontSize ? root.style.setProperty('--fs', web.fontSize + 'px') : root.style.removeProperty('--fs')
   web?.lineHeight ? root.style.setProperty('--lh', web.lineHeight) : root.style.removeProperty('--lh')
+  try { const look = lookOf(root); if (look !== localStorage.getItem(LOOK)) localStorage.setItem(LOOK, look) } catch { /* storage blocked: the next visit starts in the system's light or dark */ }
+}
+
+// The theme comes with /api/meta, after the first paint. What is worn now is kept for the script in index.html, which puts it on
+// before that paint, so a reload does not show the other theme first. That script reads the key and the shape written here.
+const LOOK = 'manydb-look'
+const LOOK_VARS = [...Object.values(VARS).flat(), ...PRESETS.map(([n]) => '--c-' + n), '--cell-selection-fg', '--fs', '--lh']
+// data-theme and the variables applyTheme sets, not the pane sizes that are on the root too
+function lookOf(el: HTMLElement) {
+  const vars: Record<string, string> = {}
+  for (const n of LOOK_VARS) { const v = el.style.getPropertyValue(n); if (v) vars[n] = v }
+  return JSON.stringify({ theme: el.dataset.theme, vars })
 }
 
 const OWN = new Set(['--editor-bg', '--window-bg', '--sidebar-bg', '--tabs-bg', '--tab-active-bg', '--notification-bg', '--grid-line', '--cell-selection'])
@@ -64,7 +83,8 @@ export function themeStyle(t: Meta['theme'] | undefined): Record<string, string>
   // a colour the theme leaves unset is the stylesheet's for that data-theme; the surfaces the stylesheet has no value
   // for are reset (initial), so they do not inherit the page's own theme
   for (const [k, vars] of Object.entries(VARS)) { const v = t?.Colors?.[k]; for (const n of vars) if (v || OWN.has(n)) out[n] = v || 'initial' }
-  for (const [n] of PRESETS) out['--c-' + n] = t?.Colors?.['color.' + n] || 'initial'
+  // a preset colour the theme leaves unset is the stylesheet's for that data-theme too (every theme block has all of them)
+  for (const [n] of PRESETS) { const v = t?.Colors?.['color.' + n]; if (v) out['--c-' + n] = v }
   return out
 }
 

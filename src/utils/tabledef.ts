@@ -1,42 +1,86 @@
 // The structure editor's draft and the TableDef it posts (db.TableDef JSON, Go field names). Mirrors oldDef / newDef in internal/ui/struct_view.go.
 // Pure, so it is tested without a browser.
 
-export type ForeignKey = { Name: string; Columns: string[]; RefSchema: string; RefTable: string; RefColumns: string[]; OnUpdate: string; OnDelete: string }
+export type ForeignKey = { Name: string; Columns: string[]; RefSchema: string; RefTable: string; RefColumns: string[]; OnUpdate: string; OnDelete: string; Options?: string }
 export type DefColumn = { Name: string; OrigName: string; Type: string; Nullable: boolean; Default: string; HasDef: boolean; PK: boolean; Extra: string; FK: null }
-export type DefIndex = { Name: string; Columns: string[]; Unique: boolean; Primary: boolean; Algorithm: string; Condition: string }
+export type DefIndex = { Name: string; Columns: string[]; Unique: boolean; Primary: boolean; Algorithm: string; Condition: string; Options?: string }
 export type TableDef = { Schema: string; Name: string; Columns: DefColumn[]; PrimaryKey: string[]; Indexes: DefIndex[]; ForeignKeys: ForeignKey[] }
 
 export const FK_ACTIONS = ['NO ACTION', 'RESTRICT', 'CASCADE', 'SET NULL', 'SET DEFAULT']
 
 // the draft rows: `orig` is the server's name ('' = added here), `gone` marks a delete
 export type DraftCol = { orig: string; name: string; type: string; nullable: boolean; def: string; pk: boolean; extra: string; gone?: boolean }
-export type DraftIdx = { orig: string; name: string; cols: string; unique: boolean; algorithm: string; condition: string; gone?: boolean }
-export type DraftFk = { orig: string; name: string; cols: string; refSchema: string; refTable: string; refCols: string; onUpdate: string; onDelete: string; gone?: boolean }
+export type DraftIdx = { orig: string; name: string; cols: string; unique: boolean; algorithm: string; condition: string; options?: string; gone?: boolean }
+export type DraftFk = { orig: string; name: string; cols: string; refSchema: string; refTable: string; refCols: string; onUpdate: string; onDelete: string; options?: string; gone?: boolean }
 export type Draft = { name: string; cols: DraftCol[]; idx: DraftIdx[]; fks: DraftFk[] }
 
-export const list = (s: string) => s.split(',').map((x) => x.trim()).filter(Boolean)
+// An entry of Index.Columns is a column, a column with what follows it ("city(10) DESC") or an expression; the same rules as db.KeyPart, JoinKeys and SplitKeys.
+const KEY = /^(.*?)((?:\(\d+\))?(?: COLLATE (?:"(?:[^"]|"")*"|\w+)(?:\.(?:"(?:[^"]|"")*"|\w+))?)?(?: \w+_ops)?(?: ASC| DESC)?(?: NULLS (?:FIRST|LAST))?)$/i
+const keyPart = (k: string, isCol: (n: string) => boolean): [string, string] => { const m = isCol(k) ? null : KEY.exec(k); return m ? [m[1], m[2]] : [k, ''] }
+const dq = (n: string) => `"${n.replaceAll('"', '""')}"`
+const anyName = () => true
+
+// joinKeys: a name that would not come back from splitKeys is put into double quotes
+export const joinKeys = (keys: string[], isCol: (n: string) => boolean = anyName) => keys.map((k) => {
+  const [base, rest] = keyPart(k, isCol)
+  return isCol(base) && (/["'`,()[\]]/.test(base) || base.trim() !== base) ? dq(base) + rest : k
+}).join(', ')
+
+// splitOn cuts at a separator that is not inside brackets or quotes
+function splitOn(s: string, sep: string): string[] {
+  const out: string[] = []
+  let depth = 0, from = 0, q = ''
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i]
+    if (q) { if (c === q) q = '' }
+    else if (c === '"' || c === "'" || c === '`') q = c
+    else if (c === '(' || c === '[') depth++
+    else if (c === ')' || c === ']') depth--
+    else if (c === sep && depth <= 0) { out.push(s.slice(from, i)); from = i + 1 }
+  }
+  return [...out, s.slice(from)]
+}
+
+// splitKeys: commas inside brackets and quotes belong to an expression or a name; MySQL's backticks quote a name as well
+export const splitKeys = (s: string, isCol: (n: string) => boolean = anyName) => splitOn(s, ',').map((x) => x.trim()).filter(Boolean).map((x) => {
+  const m = /^(?:"((?:[^"]|"")*)"|`((?:[^`]|``)*)`)(.*)$/.exec(x), name = m?.[1]?.replaceAll('""', '"') ?? m?.[2]?.replaceAll('``', '`')
+  return m && isCol(name!) ? name + m[3] : x
+})
+
+// a referenced table of another schema is written schema.table; a dot inside a name needs double quotes
+const refPart = (n: string) => (/[."]/.test(n) || n.trim() !== n ? dq(n) : n)
+export const refText = (schema: string, table: string, own: string) => (schema && schema !== own ? refPart(schema) + '.' : '') + refPart(table)
+function refOf(text: string): [string | null, string] {
+  const p = splitOn(text.trim(), '.').map((x) => (/^".*"$/.test(x) ? x.slice(1, -1).replaceAll('""', '"') : x))
+  return p.length > 1 ? [p[0], p.slice(1).join('.')] : [null, p[0]]
+}
+// a name keeps the blanks the server has; only what was typed is trimmed
+const nameOf = (name: string, orig: string) => (name === orig ? name : name.trim())
 
 type ServerCol = { Name: string; Type: string; Nullable: boolean; Default: string; HasDef: boolean; PK: boolean; Extra: string }
 
 // draftOf turns what the server sent into the editable draft (primary-key indexes are the PK checkboxes, not index rows)
-export function draftOf(name: string, cols: ServerCol[], idx: Partial<DefIndex>[], fks: Partial<ForeignKey>[]): Draft {
+export function draftOf(name: string, cols: ServerCol[], idx: Partial<DefIndex>[], fks: Partial<ForeignKey>[], own = ''): Draft {
+  const has = new Set(cols.map((c) => c.Name)), isCol = (n: string) => has.has(n)
   return {
     name,
     cols: cols.map((c) => ({ orig: c.Name, name: c.Name, type: c.Type, nullable: c.Nullable, def: c.HasDef ? c.Default : '', pk: c.PK, extra: c.Extra ?? '' })),
-    idx: idx.filter((i) => !i.Primary).map((i) => ({ orig: i.Name ?? '', name: i.Name ?? '', cols: (i.Columns ?? []).join(', '), unique: !!i.Unique, algorithm: i.Algorithm ?? '', condition: i.Condition ?? '' })),
-    fks: fks.map((f) => ({ orig: f.Name ?? '', name: f.Name ?? '', cols: (f.Columns ?? []).join(', '), refSchema: f.RefSchema ?? '', refTable: f.RefTable ?? '', refCols: (f.RefColumns ?? []).join(', '), onUpdate: f.OnUpdate ?? '', onDelete: f.OnDelete ?? '' })),
+    idx: idx.filter((i) => !i.Primary).map((i) => ({ orig: i.Name ?? '', name: i.Name ?? '', cols: joinKeys(i.Columns ?? [], isCol), unique: !!i.Unique, algorithm: i.Algorithm ?? '', condition: i.Condition ?? '', options: i.Options ?? '' })),
+    fks: fks.map((f) => ({ orig: f.Name ?? '', name: f.Name ?? '', cols: joinKeys(f.Columns ?? []), refSchema: own, refTable: refText(f.RefSchema ?? '', f.RefTable ?? '', own), refCols: joinKeys(f.RefColumns ?? []), onUpdate: f.OnUpdate ?? '', onDelete: f.OnDelete ?? '', options: f.Options ?? '' })),
   }
 }
 
-const fkOf = (f: DraftFk): ForeignKey => ({ Name: f.name.trim(), Columns: list(f.cols), RefSchema: f.refSchema.trim(), RefTable: f.refTable.trim(), RefColumns: list(f.refCols), OnUpdate: f.onUpdate, OnDelete: f.onDelete })
+// refSchema is the schema of a referenced table that names none
+const fkOf = (f: DraftFk): ForeignKey => { const [schema, table] = refOf(f.refTable); return { Name: nameOf(f.name, f.orig), Columns: splitKeys(f.cols), RefSchema: schema ?? f.refSchema, RefTable: table, RefColumns: splitKeys(f.refCols), OnUpdate: f.onUpdate, OnDelete: f.onDelete, Options: f.options ?? '' } }
 
 // oldDef is the table as loaded: the "old" of the diff. Null when the table is being created.
 export function oldDef(schema: string, d0: Draft): TableDef {
+  const has = new Set(d0.cols.map((c) => c.name))
   return {
     Schema: schema, Name: d0.name,
     Columns: d0.cols.map((c) => ({ Name: c.name, OrigName: c.name, Type: c.type, Nullable: c.nullable, Default: c.def, HasDef: c.def !== '', PK: c.pk, Extra: c.extra, FK: null })),
     PrimaryKey: d0.cols.filter((c) => c.pk).map((c) => c.name),
-    Indexes: d0.idx.map((i) => ({ Name: i.name, Columns: list(i.cols), Unique: i.unique, Primary: false, Algorithm: i.algorithm, Condition: i.condition })),
+    Indexes: d0.idx.map((i) => ({ Name: i.name, Columns: splitKeys(i.cols, (n) => has.has(n)), Unique: i.unique, Primary: false, Algorithm: i.algorithm, Condition: i.condition, Options: i.options ?? '' })),
     ForeignKeys: d0.fks.map(fkOf),
   }
 }
@@ -49,35 +93,41 @@ export function newDef(schema: string, d: Draft, d0?: Draft): TableDef {
   const seen = new Set<string>()
   for (const c of cols) {
     if (!c.name.trim() || !c.type.trim()) throw new Error('Every column needs a name and a data type')
-    const k = c.name.trim().toLowerCase()
-    if (seen.has(k)) throw new Error(`Duplicate column name "${c.name.trim()}"`)
+    const k = nameOf(c.name, c.orig) // exact: PostgreSQL has "ID" next to "id", and a server that does not says so itself
+    if (seen.has(k)) throw new Error(`Duplicate column name "${k}"`)
     seen.add(k)
   }
-  const names = new Set(cols.map((c) => c.name.trim()))
-  const out: TableDef = { Schema: schema, Name: d.name.trim(), Columns: [], PrimaryKey: [], Indexes: [], ForeignKeys: [] }
+  const names = new Set(cols.map((c) => nameOf(c.name, c.orig))), renamed = new Map(cols.filter((c) => c.orig && c.orig !== nameOf(c.name, c.orig)).map((c) => [c.orig, nameOf(c.name, c.orig)]))
+  const known = (n: string) => names.has(n) || d.cols.some((c) => c.orig === n) // a row that was not touched still says the old name; the planner follows the rename
+  const out: TableDef = { Schema: schema, Name: d0 ? nameOf(d.name, d0.name) : d.name.trim(), Columns: [], PrimaryKey: [], Indexes: [], ForeignKeys: [] }
   for (const c of cols) {
     const def = c.def.trim()
-    out.Columns.push({ Name: c.name.trim(), OrigName: c.orig, Type: c.type.trim(), Nullable: c.nullable, Default: def, HasDef: def !== '', PK: c.pk, Extra: c.extra, FK: null })
-    if (c.pk) out.PrimaryKey.push(c.name.trim())
+    out.Columns.push({ Name: nameOf(c.name, c.orig), OrigName: c.orig, Type: c.type.trim(), Nullable: c.nullable, Default: def, HasDef: def !== '', PK: c.pk, Extra: c.extra, FK: null })
+    if (c.pk) out.PrimaryKey.push(nameOf(c.name, c.orig))
   }
   for (const i of d.idx.filter((x) => !x.gone)) {
-    const cs = list(i.cols)
+    const cs = splitKeys(i.cols, known)
     if (!i.name.trim() || !cs.length) throw new Error('Every index needs a name and at least one column')
     // an entry that is not a plain identifier is an expression (Postgres reports lower(email) as text), and rows the user did not touch are the server's own
     const o = d0?.idx.find((x) => x.orig !== '' && x.orig === i.orig)
     const untouched = !!o && o.name === i.name && o.cols === i.cols
-    if (!untouched && cs.some((c) => /^\w+$/.test(c) && !names.has(c))) throw new Error(`Index ${i.name.trim()} names a column that is not in the table`)
-    out.Indexes.push({ Name: i.name.trim(), Columns: cs, Unique: i.unique, Primary: false, Algorithm: i.algorithm.trim(), Condition: i.condition.trim() })
+    if (!untouched && cs.some((c) => /^\w+$/.test(c) && !names.has(c) && !renamed.has(c))) throw new Error(`Index ${i.name.trim()} names a column that is not in the table`)
+    out.Indexes.push({ Name: nameOf(i.name, i.orig), Columns: cs, Unique: i.unique, Primary: false, Algorithm: i.algorithm.trim(), Condition: i.condition.trim(), Options: i.options ?? '' })
   }
   for (const f of d.fks.filter((x) => !x.gone)) {
     const v = fkOf(f)
     if (!v.Columns.length || !v.RefTable || !v.RefColumns.length) throw new Error('Every foreign key needs columns, a referenced table and referenced columns')
     if (v.Columns.length !== v.RefColumns.length) throw new Error(`Foreign key ${v.Name || v.RefTable}: ${v.Columns.length} column(s) cannot reference ${v.RefColumns.length}`)
-    if (v.Columns.some((c) => !names.has(c))) throw new Error(`Foreign key ${v.Name || v.RefTable} names a column that is not in the table`)
+    if (v.Columns.some((c) => !names.has(c) && !renamed.has(c))) throw new Error(`Foreign key ${v.Name || v.RefTable} names a column that is not in the table`)
     out.ForeignKeys.push(v)
   }
   return out
 }
 
 // dirty: the draft differs from the loaded one (a column renamed keeps its OrigName, so the planner renames instead of dropping and adding)
+// changeCount: how many columns, indexes and keys Discard would put back (a moved column counts with the ones it passed)
+export const changeCount = (a: Draft, b: Draft) => Number(a.name !== b.name) + (['cols', 'idx', 'fks'] as const).reduce((n, k) => {
+  for (let i = 0; i < Math.max(a[k].length, b[k].length); i++) if (JSON.stringify(a[k][i]) !== JSON.stringify(b[k][i])) n++
+  return n
+}, 0)
 export const dirty = (a: Draft, b: Draft) => JSON.stringify(a) !== JSON.stringify(b)

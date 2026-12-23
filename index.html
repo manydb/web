@@ -5,6 +5,21 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>manydb database client</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <!-- The first frame, before the stylesheet and the script are here: the window's background in the theme this browser showed last
+         (utils/theme.ts keeps it). Nothing more: the address does not say yet whether a sign-in, the passcode or the page comes next.
+         The two colours are --canvas of styles.css; once that is here, its --canvas is used. -->
+    <style>
+      html { --first: #16161e; color-scheme: dark; background: var(--window-bg, var(--canvas, var(--first))); }
+      @media (prefers-color-scheme: light) { html:not([data-theme='dark']) { --first: #eceff8; color-scheme: light; } }
+      html[data-theme='light'] { --first: #eceff8; color-scheme: light; }
+    </style>
+    <script>
+      try {
+        const look = JSON.parse(localStorage.getItem('manydb-look') || '{}'), root = document.documentElement
+        if (look.theme === 'light' || look.theme === 'dark') root.dataset.theme = look.theme
+        for (const name in look.vars) if (name.startsWith('--')) root.style.setProperty(name, look.vars[name]) // variables only, whatever the entry holds
+      } catch { /* storage is blocked, or holds something else: the system's light or dark, as on a first visit */ }
+    </script>
   </head>
   <body>
     <div id="root"></div>

@@ -1,20 +1,20 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ApiError, api, type Gate, type Plan } from '../../utils/api'
+import { ApiError, api, type Gate, type Plan, type SessionInfo } from '../../utils/api'
 import { openInWindow } from '../../utils/binary'
-import { askSecret, confirm, enterAnswers, isDanger, setPromptHost, typedOk, type PromptReq } from '../../utils/prompts'
-import { layersOpen } from './Layer'
+import { enterSubmits } from '../../utils/forms'
+import { askSecret, enterAnswers, isDanger, setPromptHost, typedOk, type PromptReq } from '../../utils/prompts'
+import { onPlace } from '../../utils/showing'
+import { visible } from '../../utils/visible'
+import { layersOpen, useReturnFocus } from './Layer'
 import { Icon } from './Icon'
+import { ACTIONS } from './ui'
+import { saveFailed } from '../../utils/failure'
 
 export { ask, askMatch, askSecret, confirm } from '../../utils/prompts'
 
 // openSession opens a saved connection. A password = "ask" connection answers 422 passwordRequired: the password is asked for here and the call retried.
-export async function openSession(name: string): Promise<{ id: string }> {
-  const open = async (body: Record<string, string>) => {
-    const r = await api<{ id: string; bootstrapErrors?: string[] }>('POST', '/sessions', body)
-    // the terminal's "Bootstrap command failed (the connection is still open)" dialog; shortcut: a confirm box with the text, OK or Cancel both go on
-    if (r.bootstrapErrors?.length) await confirm('Bootstrap command failed (the connection is still open)', r.bootstrapErrors.join('\n'), 'OK')
-    return r
-  }
+export async function openSession(name: string): Promise<SessionInfo> {
+  const open = (body: Record<string, string>) => api<SessionInfo>('POST', '/sessions', body)
   try { return await open({ Name: name }) } catch (e) {
     if (!(e instanceof ApiError && e.status === 422 && e.body.passwordRequired)) throw e
     const pw = await askSecret(`Password for ${name}`)
@@ -23,16 +23,33 @@ export async function openSession(name: string): Promise<{ id: string }> {
   }
 }
 
-const FOCUSABLE = 'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])'
+// openAgain opens a second session in the place of was, on the same database and schema: a connection opens on its default
+// database, where the tabs and their unsent changes would belong to other tables of the same names. It fails rather than land there.
+export async function openAgain(was: SessionInfo): Promise<SessionInfo> {
+  let at = await openSession(was.name)
+  try {
+    if (at.place !== was.place && !at.host) return at // another file or account has other databases; the caller asks before it goes there
+    if (at.database !== was.database) at = await api<SessionInfo>('POST', `/sessions/${at.id}/database`, { Name: was.database })
+    if (at.database !== was.database) throw new Error(`the connection opened on ${at.database || 'another database'}, not on ${was.database}`)
+    if (was.schema && at.schema !== was.schema && was.caps.Schemas) at = await api<SessionInfo>('POST', `/sessions/${at.id}/schema`, { Name: was.schema })
+    return at
+  } catch (e) {
+    api('DELETE', `/sessions/${at.id}`).catch(() => {})
+    throw e
+  }
+}
+
+export const FOCUSABLE = 'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])'
 
 const stack: object[] = [] // the open dialogs, the top-most last: Escape closes only that one
 
-export function Dialog({ title, children, onClose, wide }: { title: string; children: ReactNode; onClose: () => void; wide?: boolean }) {
+// wide: 960px for tables and side-by-side panes; 'mid' is 800px, for a form with a list of its sections beside it; otherwise 680px
+export function Dialog({ title, children, onClose, wide }: { title: string; children: ReactNode; onClose: () => void; wide?: boolean | 'mid' }) {
   const box = useRef<HTMLDivElement>(null)
   const close = useRef(onClose); close.current = onClose
+  useReturnFocus()
   // focus moves into the dialog (unless a field took it with autoFocus), Tab stays inside it, and closing returns focus to where it was
   useEffect(() => {
-    const before = document.activeElement as HTMLElement | null
     const el = box.current
     if (el && !el.contains(document.activeElement)) (el.querySelector<HTMLElement>(FOCUSABLE) ?? el).focus()
     const me = {}
@@ -45,11 +62,13 @@ export function Dialog({ title, children, onClose, wide }: { title: string; chil
       else if (e.key === 'Tab' && el && !el.contains(document.activeElement)) { e.preventDefault(); (el.querySelector<HTMLElement>(FOCUSABLE) ?? el).focus() }
     }
     window.addEventListener('keydown', key)
-    return () => { window.removeEventListener('keydown', key); stack.splice(stack.indexOf(me), 1); if (before?.isConnected) before.focus() }
+    return () => { window.removeEventListener('keydown', key); stack.splice(stack.indexOf(me), 1) }
   }, [])
   useEffect(() => { // the focused control went away or was disabled (Save while saving): keep the focus inside the dialog
-    const el = box.current, a = document.activeElement
-    if (el && (!a || a === document.body)) el.focus()
+    // looked at a moment later: between one field's blur and the next one's focus nothing has the focus either, and a render just
+    // then (an onBlur that sets state) must not pull it to the dialog itself, away from the field Tab was going to
+    const t = setTimeout(() => { const el = box.current, a = document.activeElement; if (el?.isConnected && (!a || a === document.body)) el.focus() })
+    return () => clearTimeout(t)
   })
   // closed on the click, not the press: the release must not land on whatever the dialog covered (F-02); a press inside dragged out does not count
   const downOut = useRef(false)
@@ -62,13 +81,14 @@ export function Dialog({ title, children, onClose, wide }: { title: string; chil
   }
   return (
     <div className="fixed inset-0 bg-backdrop flex items-center justify-center z-50 motion-safe:animate-fade max-[760px]:items-stretch" onMouseDown={(e) => { downOut.current = e.target === e.currentTarget }} onClick={(e) => { if (downOut.current && e.target === e.currentTarget) onClose(); downOut.current = false }}>
-      <div className={`popover motion-safe:animate-pop flex flex-col focus:outline-none ${wide ? 'w-[min(960px,94vw)]' : 'w-[min(680px,94vw)]'} max-h-[88vh] overflow-hidden max-[760px]:w-full max-[760px]:max-h-none max-[760px]:h-full max-[760px]:rounded-none [&_input]:bg-canvas [&_select]:bg-canvas [&_pre]:m-0 [&_pre]:bg-canvas [&_pre]:border [&_pre]:border-rule [&_pre]:rounded-[2px] [&_pre]:px-3 [&_pre]:py-[10px] [&_pre]:max-h-[40vh] [&_pre]:overflow-auto [&_pre]:text-[12px] [&_pre]:whitespace-pre-wrap`} role="dialog" aria-modal="true" aria-label={title} ref={box} tabIndex={-1} onKeyDown={trap}>
+      <div className={`popover rounded-xl motion-safe:animate-rise flex flex-col focus:outline-none font-sans [font-stretch:normal] [font-variant-numeric:normal] text-body font-normal text-ink text-left whitespace-normal ${wide === 'mid' ? 'w-[min(800px,94vw)]' : wide ? 'w-[min(960px,94vw)]' : 'w-[min(680px,94vw)]'} max-h-[88vh] overflow-hidden overscroll-contain max-[760px]:w-full max-[760px]:max-h-none max-[760px]:h-full max-[760px]:rounded-none max-[760px]:border-0 [&_input]:bg-canvas [&_select]:bg-canvas [&_pre]:m-0 [&_pre]:bg-canvas [&_pre]:border [&_pre]:border-rule [&_pre]:rounded-md [&_pre]:px-3 [&_pre]:py-[10px] [&_pre]:max-h-[40vh] [&_pre]:overflow-auto [&_pre]:text-small [&_pre]:whitespace-pre-wrap [&_pre]:wrap-anywhere`} role="dialog" aria-modal="true" aria-label={title} ref={box} tabIndex={-1} onKeyDown={trap}>
         {/* the title and the close button stay put; only the body scrolls, so a long form never loses its way out */}
-        <div className="flex-none flex items-start gap-3 px-5 pt-[18px] pb-[12px] max-[760px]:px-4">
-          <h2 className="flex-1 min-w-0 m-0 text-[18px] leading-tight [overflow-wrap:anywhere]">{title}</h2>
-          <button className="btn-ghost btn-icon -mr-1.5 -mt-0.5 text-ink-3 hover:text-ink" onClick={onClose} aria-label="Close" title="Close (Esc)"><Icon n="x" /></button>
+        <div className="flex-none flex items-start gap-3 pl-[18px] pr-3 pt-[14px] pb-[10px] max-[760px]:pl-4">
+          <h2 className="flex-1 min-w-0 m-0 pt-0.5 text-title leading-snug [overflow-wrap:anywhere]">{title}</h2>
+          <button className="btn-ghost btn-icon" onClick={onClose} aria-label="Close" title="Close (Esc)"><Icon n="x" /></button>
         </div>
-        <div className="flex-auto min-h-0 overflow-auto px-5 pb-[18px] pt-[2px] max-[760px]:px-4">
+        {/* data-dialog-body: what scrolls. A form with a section list (the connection form) listens to it */}
+        <div data-dialog-body className="flex-auto min-h-0 overflow-auto overscroll-contain scroll-pb-16 px-[18px] pb-[18px] pt-[2px] max-[760px]:px-4">
           {children}
         </div>
       </div>
@@ -87,10 +107,10 @@ export function Prompts() {
   const ok = () => { if (req.kind === 'prompt' && !typedOk(val, req.match)) return; done(req.kind === 'prompt' ? val : true) }
   const danger = req.kind === 'confirm' && isDanger(req.ok) // red dialog: Cancel has the focus, so a reflexive Enter cancels
   return (
-    <Dialog title={req.title} onClose={cancel}>
-      {req.text && <pre className="m-0 mb-2 max-h-[40vh] overflow-auto whitespace-pre-wrap wrap-anywhere text-[12px]">{req.text}</pre>}
+    <Dialog title={visible(req.title)} onClose={cancel}>
+      {req.text && <pre className="m-0 mb-2 max-h-[40vh] overflow-auto whitespace-pre-wrap wrap-anywhere text-small">{visible(req.text)}</pre>}
       {req.kind === 'prompt' && <input autoFocus aria-label={req.title} className="w-full" type={req.secret ? 'password' : 'text'} autoComplete="off" value={val} onChange={(e) => setVal(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (enterAnswers('prompt', val, req.match)) ok() } }} />}
-      <div className="flex justify-end gap-2 mt-[18px]">
+      <div className={ACTIONS}>
         <button autoFocus={danger} onClick={cancel}>{req.no ?? 'Cancel'}</button>
         <button className="btn-primary" autoFocus={req.kind === 'confirm' && !danger} disabled={req.kind === 'prompt' && !typedOk(val, req.match)} onClick={ok}>{req.ok ?? (req.kind === 'prompt' ? 'OK' : 'Continue')}</button>
       </div>
@@ -98,21 +118,28 @@ export function Prompts() {
   )
 }
 
-export function GateFields({ gate, label, password, setPassword }: { gate: Gate; label: string; password: string; setPassword: (s: string) => void }) {
+// onEnter: Enter in the password box presses the dialog's own button
+export function GateFields({ gate, label, what = 'the statements', password, setPassword, onEnter }: { gate: Gate; label: string; what?: string; password: string; setPassword: (s: string) => void; onEnter: () => void }) {
   if (!gate.confirm && !gate.password) return null
   return (
     <div className="mt-2.5">
-      <div className="text-ink-2"><span className="chip mr-1.5">{label}</span>{gate.password ? 'enter the database password to continue' : 'check the statements above, then continue'}</div>
+      <div className="text-ink-2"><span className="chip mr-1.5">{label}</span>{gate.password ? 'enter the database password to continue' : `check ${what} above, then continue`}</div>
       {gate.password && (
-        <input type="password" autoFocus placeholder="database password" aria-label="Database password" value={password} onChange={(e) => setPassword(e.target.value)} className="mt-1.5 w-full" />
+        <input type="password" autoFocus placeholder="database password" aria-label="Database password" value={password} onChange={(e) => setPassword(e.target.value)} onKeyDown={(e) => { if (password) enterSubmits(e, onEnter) }} className="mt-1.5 w-full" />
       )}
     </div>
   )
 }
 
+// On names the connection, database and schema that a dialog's action goes to
+export function On({ sid, text }: { sid: string; text?: string }) {
+  const t = text ?? onPlace(sid)
+  return t ? <div className="mb-2 text-ink-2 wrap-anywhere">{visible(t)}</div> : null
+}
+
 // PlanDialog previews statements the server planned and applies them. The server re-checks the
 // safe-mode gate on apply, so a wrong password or missing confirmation comes back as a 409 here.
-export function PlanDialog({ sid, plan, onClose, onApplied }: { sid: string; plan: Plan; onClose: () => void; onApplied: () => void }) {
+export function PlanDialog({ sid, plan, onClose, onApplied, onFailed }: { sid: string; plan: Plan; onClose: () => void; onApplied: () => void; onFailed?: (e: unknown) => void }) {
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
@@ -122,18 +149,20 @@ export function PlanDialog({ sid, plan, onClose, onApplied }: { sid: string; pla
       await api('POST', `/sessions/${sid}/apply`, { planId: plan.planId, confirmed: true, password })
       onApplied()
     } catch (e) {
-      setErr(e instanceof ApiError ? e.message : String(e))
-      setBusy(false)
+      setErr(saveFailed(e))
+      setBusy(false); onFailed?.(e)
     }
   }
   return (
     <Dialog title={`Send ${plan.statements.length} statement${plan.statements.length === 1 ? '' : 's'}?`} onClose={onClose}>
-      <pre>{plan.statements.map((s) => s.display).join('\n')}</pre>
+      <On sid={sid} />
+      {!!plan.warnings?.length && <ul className="m-0 mb-2.5 pl-4 text-ink-2" aria-label="Warnings">{plan.warnings.map((w) => <li key={w}>{w}</li>)}</ul>}
+      <pre>{visible(plan.statements.map((s) => s.display).join('\n'))}</pre>
       {!plan.transactions && <div className="text-ink-2">This database applies statements one at a time. If one fails, the ones before it stay applied.</div>}
-      <GateFields gate={plan.gate} label={plan.levelLabel} password={password} setPassword={setPassword} />
-      {err && <div className="text-del mt-2" role="alert">{err}</div>}
-      <div className="flex justify-end gap-2 mt-[18px]">
-        <button className="btn-ghost" onClick={() => openInWindow('SQL preview', plan.statements.map((s) => s.display).join('\n'))} title="Open the SQL preview in its own window">Open in window</button>
+      <GateFields gate={plan.gate} label={plan.levelLabel} password={password} setPassword={setPassword} onEnter={() => { if (!busy) send() }} />
+      {err && <div className="text-del mt-2 whitespace-pre-wrap wrap-anywhere" role="alert">{err}</div>}
+      <div className={ACTIONS}>
+        <button className="btn-ghost mr-auto" onClick={() => openInWindow('SQL preview', plan.statements.map((s) => s.display).join('\n'))} title="Open the SQL preview in its own window">Open in window</button>
         <button onClick={onClose}>Cancel</button>
         <button className="btn-primary" disabled={busy || (plan.gate.password && !password)} onClick={send}>{busy ? 'Sending…' : 'Send changes'}</button>
       </div>

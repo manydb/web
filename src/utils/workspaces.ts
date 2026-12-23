@@ -15,7 +15,7 @@ const json = <T,>(s: Storage, k: string, d: T): T => { try { return JSON.parse(g
 export const asRecord = (v: unknown): Record<string, string> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, string>) : {})
 export const asSavedTabs = (v: unknown): SavedTabs | null => {
   const o = v as SavedTabs | null
-  return o && typeof o === 'object' && Array.isArray(o.tabs) && Array.isArray(o.active) && o.active.length >= 2 ? { tabs: o.tabs.filter((t) => t && typeof t === 'object'), active: [Number(o.active[0]) || 0, Number(o.active[1]) || 0], split: !!o.split } : null
+  return o && typeof o === 'object' && Array.isArray(o.tabs) && Array.isArray(o.active) && o.active.length >= 2 ? { tabs: o.tabs.filter((t) => t && typeof t === 'object'), active: [Number(o.active[0]) || 0, Number(o.active[1]) || 0], split: !!o.split, ...(typeof o.database === 'string' && { database: o.database }), ...(typeof o.place === 'string' && { place: o.place }) } : null
 }
 
 export const openSessions = (): Record<string, string> => asRecord(json(sessionStorage, OPEN, {}))
@@ -23,17 +23,27 @@ export function remember(name: string, sid: string) { const o = openSessions(); 
 export function forget(sid: string) { const o = openSessions(); for (const k in o) if (o[k] === sid) delete o[k]; set(sessionStorage, OPEN, JSON.stringify(o)); set(sessionStorage, TABS + sid, null) }
 
 // open tabs of one session, restored after a reload
-export type SavedTabs = { tabs: Record<string, unknown>[]; active: [number, number]; split: boolean }
+export type SavedTabs = { tabs: Record<string, unknown>[]; active: [number, number]; split: boolean; database?: string; place?: string } // database: where the tables of the table tabs are; place: on which server (SessionInfo.place)
 export const loadTabs = (sid: string): SavedTabs | null => asSavedTabs(json<unknown>(sessionStorage, TABS + sid, null))
 // A tab whose first line is `-- sensitive` is never persisted (the documented opt-out), and one tab's text is capped at 64 KB.
 export const MAX_TAB_TEXT = 64 * 1024
 export const persistable = (t: Record<string, unknown>): boolean => typeof t.text !== 'string' || !/^\s*--\s*sensitive\b/i.test(t.text.split('\n', 1)[0])
 export const capText = (t: Record<string, unknown>): Record<string, unknown> => (typeof t.text === 'string' && t.text.length > MAX_TAB_TEXT ? { ...t, text: t.text.slice(0, MAX_TAB_TEXT) } : t)
-export function saveTabs(sid: string, v: SavedTabs) {
-  const keep = v.tabs.map(persistable) // dropping a tab shifts the indexes of the active ones
+// tabsFor leaves out the table and diagram tabs of another database: the session moved on to one while the page was away, and its
+// tables of the same names are other tables. gone is how many it left out.
+export function tabsFor(v: SavedTabs, database: string): { v: SavedTabs; gone: number } {
+  if (v.database === undefined || v.database === database) return { v, gone: 0 }
+  const keep = v.tabs.map((t) => t.kind !== 'table' && t.kind !== 'diagram')
+  return { v: shrink(v, keep), gone: keep.filter((k) => !k).length }
+}
+const shrink = (v: SavedTabs, keep: boolean[]): SavedTabs => { // dropping a tab shifts the indexes of the active ones
   const n = keep.filter(Boolean).length
   const at = (i: number) => Math.max(0, Math.min(n - 1, keep.slice(0, i).filter(Boolean).length)) // a dropped last tab falls back to the one before
-  set(sessionStorage, TABS + sid, JSON.stringify({ ...v, tabs: v.tabs.filter((_, i) => keep[i]).map(capText), active: [at(v.active[0]), at(v.active[1])] }))
+  return { ...v, tabs: v.tabs.filter((_, i) => keep[i]), active: [at(v.active[0]), at(v.active[1])] }
+}
+export function saveTabs(sid: string, v: SavedTabs) {
+  const s = shrink(v, v.tabs.map(persistable))
+  set(sessionStorage, TABS + sid, JSON.stringify({ ...s, tabs: s.tabs.map(capText) }))
 }
 
 // connection name -> database it was showing, in the order they were opened

@@ -11,3 +11,9 @@ export function panelVals(vars: { Name: string; Default: string }[], panels: Pan
   for (const p of panels) if (isVarPanel(p) && p.var) out[p.var] = p.default || out[p.var] || (p.options?.[0] ?? '')
   return out
 }
+
+// tableRef is the table an import panel names, on the connection the board runs on: "schema.table" where it has schemas, else a table of its current schema.
+export function tableRef(name: string, on: { caps: { Schemas: boolean }; schema: string }) {
+  const dot = on.caps.Schemas ? name.indexOf('.') : -1
+  return dot > 0 ? { Schema: name.slice(0, dot), Name: name.slice(dot + 1), Kind: 'table' } : { Schema: on.caps.Schemas ? on.schema : '', Name: name, Kind: 'table' }
+}

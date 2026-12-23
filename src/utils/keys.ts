@@ -136,7 +136,8 @@ export function moveFocus(dir: 'left' | 'right' | 'up' | 'down'): boolean {
     if (sc < score) { score = sc; best = el }
   }
   if (!best) return false
-  const target = best.matches('[tabindex]') ? best : best.querySelector<HTMLElement>('.cm-content, input, textarea, [tabindex="0"], button')
+  const target = best.matches('[tabindex]') ? best : best.querySelector<HTMLElement>('[data-sb-item][aria-current=true]') ?? best.querySelector<HTMLElement>('[data-sb-item]') // the list, as in the terminal
+    ?? best.querySelector<HTMLElement>('.cm-content, input, textarea, [tabindex="0"]:not([role=separator]), button') // not the handle that resizes the pane
   if (!target) return false
   target.focus(); lastClick = target
   return true
