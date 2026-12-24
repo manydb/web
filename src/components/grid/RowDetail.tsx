@@ -17,7 +17,7 @@ type Props = {
   columns: ResultCol[]
   cells: (string | null)[] // the cursor row as the server sent it
   edited?: Record<string, Val> // pending edits on the cursor row
-  hasRow: boolean // a row is selected
+  row: string | number | null // which row it is: another value is another row, null = none is selected. What is typed belongs to the row it was typed for
   rows: number // how many rows the selection holds: an edit applies to every one of them
   editable: boolean
   cursorCol: number // the cell the grid cursor is on: its field follows
@@ -25,6 +25,7 @@ type Props = {
   pretty: boolean // auto_pretty_json
   onSet: (col: string, v: Val) => void
   onOpen: (col: string) => void // the full popover
+  onLost: (col: string) => void // what was typed in a field has no row any more
   onClose: () => void
 }
 
@@ -41,18 +42,26 @@ export function bestField(columns: ResultCol[], fieldQ: string, contains: boolea
   return id
 }
 
+export const notKept = (col: string) => `What was typed for ${col} was not kept: its row is not here any more`
+
 // RowDetail is the side panel for the cursor row: every field, edited in place. With several rows selected (shift-click / shift-arrows)
 // an edit is applied to the field in every selected row, one pending change per row. Quick values are EMPTY / NULL / DEFAULT / NOW(); JSON gets PRETTY / MINIFY.
-export function RowDetail({ columns, cells, edited, hasRow, rows, editable, cursorCol, fieldQ, onFieldQ, best, pretty, onSet, onOpen, onClose }: Props) {
-  const [editing, setEditing] = useState<string | null>(null)
+export function RowDetail({ columns, cells, edited, row, rows, editable, cursorCol, fieldQ, onFieldQ, best, pretty, onSet, onOpen, onLost, onClose }: Props) {
+  const hasRow = row !== null
+  const [editing, setEditing] = useState<{ row: string | number; id: string; name: string; was: string } | null>(null) // was: the value it started from; the one under it may change
   const [draft, setDraft] = useState('')
   const idOf = (c: ResultCol) => c.id ?? c.name // a query may have two columns of one name
   const follow = columns[cursorCol] && idOf(columns[cursorCol])
   const hitRef = useRef<HTMLDivElement | null>(null)
   const under = useRef<HTMLPreElement>(null) // the coloured copy of a JSON value being edited
   useEffect(() => { hitRef.current?.scrollIntoView({ block: 'nearest' }) }, [follow, best])
-  const begin = (id: string, val: string | null) => { if (!editable) return; if (manyLines(val) || isLarge(val) || isCut(val) || hardToType(val ?? '')) return onOpen(id); setEditing(id); setDraft(val ?? '') }
-  const commit = (name: string, val: string | null) => { setEditing(null); const v = keepBreaks(val ?? '', draft); if (v !== (val ?? '')) onSet(name, v) }
+  useEffect(() => { // the row went away under the open field: the text goes to no other one
+    if (!editing || editing.row === row) return
+    setEditing(null)
+    if (draft !== editing.was) onLost(editing.name)
+  }, [row]) // eslint-disable-line react-hooks/exhaustive-deps
+  const begin = (c: ResultCol, id: string, val: string | null) => { if (!editable) return; if (manyLines(val) || isLarge(val) || isCut(val) || hardToType(val ?? '')) return onOpen(id); setEditing({ row: row!, id, name: c.name, was: val ?? '' }); setDraft(val ?? '') }
+  const commit = (name: string) => { const was = editing?.was ?? ''; setEditing(null); const v = keepBreaks(was, draft); if (v !== was) onSet(name, v) }
   const quick = (name: string, v: Val) => { setEditing(null); onSet(name, v) }
   return (
     <div className="relative w-[clamp(240px,var(--dr-w,300px),34vw)] flex-none border-l border-rule flex flex-col min-h-0 bg-panel max-[760px]:fixed max-[760px]:inset-0 max-[760px]:z-30 max-[760px]:w-full" role="region" aria-label="Row details" data-ctx="detail" tabIndex={0}>
@@ -65,10 +74,10 @@ export function RowDetail({ columns, cells, edited, hasRow, rows, editable, curs
         {hasRow && columns.map((c, i) => {
           const id = idOf(c), ed = edited?.[c.name], hit = best === id || (!best && follow === id)
           const val = show(ed, cells[i])
-          const open = editing === id
+          const open = editing?.id === id && editing.row === row
           return (
             <div key={id} ref={hit ? hitRef : undefined} aria-current={hit || undefined} data-edited={ed !== undefined ? '' : undefined} className={`pl-3.5 pr-2.5 py-[7px] border-b border-hair ${editable && !open ? 'cursor-pointer' : ''} ${ed !== undefined ? 'shadow-[inset_2px_0_0_var(--edit)]' : ''} ${hit ? 'bg-tint' : editable && !open ? 'hover:bg-hover' : ''}`}
-              onClick={() => !open && begin(id, val)} title={editable && !open ? 'Click to edit' : undefined}>
+              onClick={() => !open && begin(c, id, val)} title={editable && !open ? 'Click to edit' : undefined}>
               <div className="font-mono text-small text-ink-2 min-h-6 flex items-center gap-[5px]">{c.pk && <Icon n="key" size={8} className="text-accent-ink" />}<span className="font-medium wrap-anywhere"><bdi>{markOrder(c.name)}</bdi></span><span className="text-ink-3 text-caption flex-1 min-w-0 ml-[3px] truncate">{c.type}</span>
                 {editable && <button className="btn-ghost btn-icon" aria-label={`Open ${c.name} in the editor`} title="Open in the editor" onClick={(e) => { e.stopPropagation(); setEditing(null); onOpen(id) }}><Icon n="pencil" /></button>}</div>
               {open ? (
@@ -79,8 +88,8 @@ export function RowDetail({ columns, cells, edited, hasRow, rows, editable, curs
                   {/^\s*[[{]/.test(draft) && <pre ref={under} aria-hidden className="[&_bdi]:[unicode-bidi:normal] absolute inset-0 m-0 overflow-hidden [scrollbar-gutter:stable] border border-transparent px-2 py-[3px] leading-5 font-mono [font-stretch:80%] text-small whitespace-pre-wrap break-words pointer-events-none" dangerouslySetInnerHTML={{ __html: colour(draft, null) + '\n' }} />}
                   <textarea autoFocus className={`relative block w-full font-mono text-small min-h-[3.5em] max-h-[40vh] resize-y [scrollbar-gutter:stable] ${/^\s*[[{]/.test(draft) ? 'bg-transparent! text-transparent caret-[var(--ink)] selection:bg-[color-mix(in_srgb,var(--accent)_30%,transparent)]' : 'bg-canvas'}`} aria-label={`Value of ${c.name}`} dir={/^\s*[[{]/.test(draft) ? undefined : 'auto'} spellCheck={false} value={draft} onChange={(e) => setDraft(e.target.value)}
                     onScroll={(e) => { if (under.current) under.current.scrollTop = e.currentTarget.scrollTop }}
-                    onBlur={() => commit(c.name, val)}
-                    onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setDraft(val ?? ''); setEditing(null) } else if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); commit(c.name, val) } }} />
+                    onBlur={() => commit(c.name)}
+                    onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setDraft(val ?? ''); setEditing(null) } else if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); commit(c.name) } }} />
                   </div>
                   <div className="flex flex-wrap gap-1 mt-1" onMouseDown={(e) => e.preventDefault()}>
                     <button onClick={() => quick(c.name, { $: 'empty' })}>EMPTY</button>
