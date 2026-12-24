@@ -11,6 +11,7 @@ import { enterSubmits } from '../../utils/forms'
 import { ACTIONS, ROW, msg } from '../shell/ui'
 import { showing, whereIs } from '../../utils/showing'
 import { Sql } from '../shell/Sql'
+import { written } from '../../utils/written'
 
 type Review = { display: string; tool: { Name: string; Path?: string; Found: boolean }; gate?: Gate; levelLabel: string; job?: string; exists?: boolean; create?: { Text: string }[] }
 
@@ -75,7 +76,7 @@ export function BackupDialog({ sid, info, restore, onClose, notify }: { sid: str
     watchJob(sid, id, (d) => setJob({ id, data: d }), ac.signal).then((d) => {
       const m = d.error ? `${restore ? 'Restore' : 'Backup'} failed: ${d.error}` : `${restore ? 'Restore' : 'Backup'} finished`
       notify(m); desktopNotify(m)
-      if (restore) for (const k of ['objects', 'schemas', 'cols']) qc.invalidateQueries({ queryKey: [k, sid] }) // also after an error: a part may be there
+      if (restore) { for (const k of ['objects', 'schemas', 'cols']) qc.invalidateQueries({ queryKey: [k, sid] }); written({ sid, tables: null }) } // also after an error: a part may be there
       api<Job>('GET', `/sessions/${sid}/jobs/${id}`).then((j) => j.file && setJob({ id, data: { ...d, file: j.file } })).catch(() => {}) // the finished job names its file
     }).catch((e) => { if (!ac.signal.aborted) setErr(msg(e)) })
     return () => ac.abort()

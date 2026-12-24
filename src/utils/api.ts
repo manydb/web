@@ -144,8 +144,8 @@ function decodeName(n: string) { try { return decodeURIComponent(n) } catch { re
 // download posts a request (a GET when there is no body) whose answer is a file and returns it with the name the server chose. cut: the file
 // holds only that many rows of its query, which returns more; 0 = it is whole. exportSaved is what to say then.
 export const exportSaved = (cut?: number) => (cut ? `Export saved: only the first ${cut.toLocaleString()} rows, the query returns more` : 'Export saved')
-export async function download(path: string, body?: unknown): Promise<{ blob: Blob; name: string; cut: number }> {
-  const res = await reach(path, { method: body === undefined ? 'GET' : 'POST', headers: { Authorization: 'Bearer ' + token(), 'Content-Type': 'application/json', ...placeHeaders(path) }, body: body === undefined ? undefined : JSON.stringify(body) })
+export async function download(path: string, body?: unknown, signal?: AbortSignal): Promise<{ blob: Blob; name: string; cut: number }> {
+  const res = await reach(path, { signal, method: body === undefined ? 'GET' : 'POST', headers: { Authorization: 'Bearer ' + token(), 'Content-Type': 'application/json', ...placeHeaders(path) }, body: body === undefined ? undefined : JSON.stringify(body) })
   if (!res.ok) {
     let msg = res.statusText
     try { const b = await res.json(); msg = b.error ?? msg; signedOut(path, res.status, b) } catch { /* not JSON */ }
@@ -266,6 +266,14 @@ export type Meta = {
 // one row of the jobs centre (GET /sessions/{sid}/jobs)
 export type JobRow = { id: string; kind: string; title: string; done: boolean; err: string; progress: number; file: string; created: string; lines: string[] }
 export type Job = { done: boolean; error: string; rows: number; batches: number; total: number; checked: number; cut?: number; file?: string; hits: { ref: ObjRef; count: number; filters: FilterSet; error?: string }[]; lines: string[] }
+// startJob starts a background job. One whose dialog closed before the answer is stopped at once: nobody else knows its id.
+export async function startJob<R extends { job: string }>(sid: string, path: string, body: unknown, signal: AbortSignal): Promise<R> {
+  const r = await api<R>('POST', `/sessions/${sid}/${path}`, body)
+  if (signal.aborted) api('DELETE', `/sessions/${sid}/jobs/${r.job}`).catch(() => {})
+  signal.throwIfAborted()
+  return r
+}
+
 // watchJob follows a background job over its event stream (progress, line, done) and calls onSnap with the whole state after each event;
 // when the stream breaks it polls the job instead, so a proxy that buffers event streams only costs the live updates.
 export async function watchJob(sid: string, id: string, onSnap: (j: Job) => void, signal?: AbortSignal): Promise<Job> {
@@ -290,6 +298,8 @@ export async function watchJob(sid: string, id: string, onSnap: (j: Job) => void
 }
 export type Gate = { confirm: boolean; password: boolean }
 export type Plan = { planId: string; statements: { display: string; readOnly: boolean }[]; gate: Gate; transactions: boolean; levelLabel: string; warnings?: string[]
+  tables?: ObjRef[] // the tables that a tool's plan writes to
+  done?: string // what a tool's plan does, to say once it is applied
   ask?: string // why the number of statements has to be typed before the plan is sent (it deletes rows, or is large); empty: it has not
   schema?: string // set by the page: the schema the statements change, when that is not the current one
   // then: what the workspace does with the open tabs once the plan is applied. Set by the page that asked for the plan, not by the engine:

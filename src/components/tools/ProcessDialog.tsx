@@ -22,7 +22,7 @@ const PHONE = 'max-[760px]:block max-[760px]:[&_:is(thead,tbody,tr)]:block max-[
 const PROC_MENU: MenuItem[] = [{ label: 'Kill selected', action: 'kill' }, { label: 'Quick look', action: 'quick_look' }, { label: 'Copy as…', action: 'copy_rows_as' }, { label: 'Export…', action: 'export' }, { label: 'Dismiss', action: 'close' }]
 
 export function ProcessDialog({ sid, info, onClose, notify }: { sid: string; info: SessionInfo; onClose: () => void; notify: (m: string) => void }) {
-  const q = useQuery({ queryKey: ['procs', sid], queryFn: () => api<{ supported: boolean; processes: Proc[] }>('GET', `/sessions/${sid}/processes`), gcTime: 0 })
+  const q = useQuery({ queryKey: ['procs', sid], queryFn: ({ signal }) => api<{ supported: boolean; processes: Proc[] }>('GET', `/sessions/${sid}/processes`, undefined, signal), gcTime: 0 })
   const meta = useQuery({ queryKey: ['meta'], queryFn: () => api<Meta>('GET', '/meta'), staleTime: Infinity }).data
   const menu = filterMenu(meta?.menus?.process_list, {}).length ? filterMenu(meta?.menus?.process_list, {}) : PROC_MENU // the labels come from the shared list (menus.ProcessList)
   const label = (a: string) => menu.find((m) => m.action === a)?.label ?? a

@@ -39,7 +39,7 @@ export function BuilderTab({ sid, info, meta, tabKey, first, initial, onQuery, s
 
   const tables = useQuery({
     queryKey: ['builder-tables', sid, q.tables], enabled: q.tables.length > 0, placeholderData: keepPreviousData,
-    queryFn: () => api<Info>('POST', `/sessions/${sid}/builder/tables`, { query: { ...emptyQuery(), tables: q.tables } }),
+    queryFn: ({ signal }) => api<Info>('POST', `/sessions/${sid}/builder/tables`, { query: { ...emptyQuery(), tables: q.tables } }, signal),
   })
   const writeSql = (query: Query) => api<Written>('POST', `/sessions/${sid}/builder/sql`, { query })
   const written = useQuery({ queryKey: ['builder-sql', sid, settled], enabled: settled.tables.length > 0, placeholderData: keepPreviousData, queryFn: () => writeSql(settled) })

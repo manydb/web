@@ -1,7 +1,7 @@
 // Export a table, query result or selection to a file.
 import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { api, download, exportFormats, exportSaved, qs, saveBlob, sqlStructure, watchJob, type Column, type FilterSet, type Meta, type ObjRef } from '../../utils/api'
+import { api, startJob, download, exportFormats, exportSaved, qs, saveBlob, sqlStructure, watchJob, type Column, type FilterSet, type Meta, type ObjRef } from '../../utils/api'
 import { enterSubmits } from '../../utils/forms'
 import { CHECK, FIELD, HINT, LABEL } from './form'
 import { Dialog } from '../shell/Dialogs'
@@ -25,7 +25,7 @@ export function ExportDialog({ sid, dialect, source, onClose, notify }: { sid: s
   const [drop, setDrop] = useState(false)
   const [page, setPage] = useState(false) // current page only
   const [invisible, setInvisible] = useState(false)
-  const cols = useQuery({ queryKey: ['cols', sid, table ? source.ref : null], enabled: table && dialect === 'oracle', queryFn: () => api<Column[]>('GET', `/sessions/${sid}/object/columns` + (source.mode === 'table' ? qs({ schema: source.ref.Schema, name: source.ref.Name, kind: source.ref.Kind }) : '')), gcTime: 0 })
+  const cols = useQuery({ queryKey: ['cols', sid, table ? source.ref : null], enabled: table && dialect === 'oracle', queryFn: ({ signal }) => api<Column[]>('GET', `/sessions/${sid}/object/columns` + (source.mode === 'table' ? qs({ schema: source.ref.Schema, name: source.ref.Name, kind: source.ref.Kind }) : ''), undefined, signal), gcTime: 0 })
   const unseen = (cols.data ?? []).filter((c) => c.Invisible).map((c) => c.Name) // SELECT * leaves them out, and so does the file unless asked
   const [nullAs, setNullAs] = useState('')
   const [headerSet, setHeader] = useState<boolean | null>(null)
@@ -42,6 +42,7 @@ export function ExportDialog({ sid, dialect, source, onClose, notify }: { sid: s
   useEffect(() => cancel, []) // eslint-disable-line react-hooks/exhaustive-deps
   const go = async () => {
     setBusy(true); setErr(''); askNotify()
+    const ac = abort.current = new AbortController()
     try {
       let cut = 0
       const body = {
@@ -53,20 +54,19 @@ export function ExportDialog({ sid, dialect, source, onClose, notify }: { sid: s
         ...(source.mode === 'table' ? { ref: source.ref, filters: source.filters, sort: source.sort, limit: source.limit, offset: source.offset } : { text: source.text, limit: source.limit, resultId: source.resultId, loaded: source.loaded }),
       }
       if (body.mode === 'table') {
-        const { job } = await api<{ job: string }>('POST', `/sessions/${sid}/export`, { ...body, job: true })
-        const ac = abort.current = new AbortController()
+        const { job } = await startJob(sid, 'export', { ...body, job: true }, ac.signal)
         setRows(0); running.current = job
         const j = await watchJob(sid, job, (x) => setRows(x.rows), ac.signal)
         running.current = ''
         if (j.error) throw new Error(j.error)
-        const f = await download(`/sessions/${sid}/jobs/${job}/file`)
+        const f = await download(`/sessions/${sid}/jobs/${job}/file`, undefined, ac.signal)
         saveBlob(f.blob, f.name)
       } else {
-        const f = await download(`/sessions/${sid}/export`, body)
+        const f = await download(`/sessions/${sid}/export`, body, ac.signal)
         saveBlob(f.blob, f.name); cut = f.cut
       }
       notify(exportSaved(cut)); desktopNotify('Export finished'); onClose()
-    } catch (e) { if (!abort.current?.signal.aborted) { setErr(msg(e)); setBusy(false); setRows(null) } }
+    } catch (e) { if (!ac.signal.aborted) { setErr(msg(e)); setBusy(false); setRows(null) } }
   }
   return (
     <Dialog title={`Export ${table ? source.ref.Name : 'result'}`} onClose={() => { cancel(); onClose() }}>

@@ -9,6 +9,7 @@ import { Dialog, GateFields, On } from '../shell/Dialogs'
 import { Select } from '../shell/Select'
 import { askNotify, desktopNotify } from '../../utils/theme'
 import { ACTIONS, ROW, msg } from '../shell/ui'
+import { written } from '../../utils/written'
 
 const ENCODINGS = [{ value: 'utf-8', label: 'UTF-8' }, { value: 'latin1', label: 'Latin-1' }, { value: 'utf-16le', label: 'UTF-16 LE' }, { value: 'utf-16be', label: 'UTF-16 BE' }, { value: 'windows-1252', label: 'Windows-1252' }]
 
@@ -68,7 +69,7 @@ export function ImportDialog({ sid, table: ref, file: dropped, onClose, before, 
   const [jobId, setJobId] = useState(''), [stopping, setStopping] = useState(false)
   const startingRef = useRef(false)
   const [starting, setStarting] = useState(false) // true from the click until the POST answers, so a double click cannot start two imports
-  const cols = useQuery({ queryKey: ['cols', sid, ref], queryFn: () => api<Column[]>('GET', `${base}/object/columns` + qs({ schema: ref.Schema, name: ref.Name, kind: ref.Kind })), gcTime: 0 })
+  const cols = useQuery({ queryKey: ['cols', sid, ref], queryFn: ({ signal }) => api<Column[]>('GET', `${base}/object/columns` + qs({ schema: ref.Schema, name: ref.Name, kind: ref.Kind }), undefined, signal), gcTime: 0 })
   // the session asks for itself: a board imports into a connection that is not the one on screen
   const info = useQuery({ queryKey: ['session', sid], queryFn: () => api<SessionInfo>('GET', base) })
   const documents = !!info.data && keepsFields(info.data.caps, source)
@@ -147,6 +148,7 @@ export function ImportDialog({ sid, table: ref, file: dropped, onClose, before, 
     try {
       const j = await watchJob(sid, id, setJob, ac.signal)
       if (source === 'sql' || create) qc.invalidateQueries({ queryKey: ['objects', sid] }) // also after an error: a part of a SQL file may be there
+      written({ sid, tables: source === 'sql' ? null : [ref] }) // so may a part of the rows
       const done = source === 'sql' ? `Ran ${count(j.rows, 'statement')}` : `Processed ${count(j.rows, 'row')}`
       desktopNotify(j.error ? `Import failed: ${j.error}` : done)
       if (!j.error) { notify(done); onDone(agreed.current && !create) }

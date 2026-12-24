@@ -47,6 +47,8 @@ import { DROP_ROW_EDITS, pendCount } from '../utils/pending'
 import { autosave, dropWorkspace, forget, loadTabs, markReopened, noteAutosaved, noteWorkspace, openSessions, remember, saveTabs, tabsFor, toAutosave, type OpenTab } from '../utils/workspaces'
 import { useCutList } from '../hooks/useCutList'
 import { objectsChanged } from '../utils/objects'
+import { mayHaveSaved } from '../utils/failure'
+import { planWritten } from '../utils/written'
 import { dropPrompt } from '../utils/prompts'
 import { Icon, type IconName } from '../components/shell/Icon'
 import { Favicon } from '../components/shell/Mark'
@@ -1075,7 +1077,8 @@ export function Workspace({ sid, target }: { sid: string; target?: Target }) {
       {settingsDlg && <SettingsDialog notify={notify} onClose={() => setSettingsDlg(false)} />}
       {recentDlg && <RecentDialog onClose={() => setRecentDlg(false)} onPick={(e) => openRecentFile(e).then(withFile, (e) => notify(e.message))} />}
       {palette && <PaletteHost sid={sid} info={i} dbs={dbs.data?.databases ?? []} bindings={bindings} onTable={(o, nt) => { goPane.current = true; openObj(o, true, undefined, !!nt) }} onSql={newQuery} onDb={switchDb} onAction={(a) => act.current(a)} onNotify={notify} onClose={() => setPalette(false)} />}
-      {plan && <PlanDialog sid={sid} plan={plan} onClose={() => setPlan(null)} before={() => askEdits([...tabs.filter((t) => dirty.current[t.id] && goneWith(plan.then)(t)), ...stagedIn(plan.then?.emptied)])} onApplied={() => { const closed = afterPlan(plan.then); dropEdits(plan.then?.emptied); setPlan(null); objectsChanged(qc, sid); qc.invalidateQueries(); notify(closed ? `Changes sent.${closed}` : 'Changes sent') }} />}
+      {plan && <PlanDialog sid={sid} plan={plan} onClose={() => setPlan(null)} before={() => askEdits([...tabs.filter((t) => dirty.current[t.id] && goneWith(plan.then)(t)), ...stagedIn(plan.then?.emptied)])} onApplied={() => { const closed = afterPlan(plan.then); dropEdits(plan.then?.emptied); setPlan(null); objectsChanged(qc, sid); planWritten(qc, sid, plan.tables); notify(closed ? `Changes sent.${closed}` : plan.done ?? 'Changes sent') }}
+        onFailed={(e) => { if (mayHaveSaved(e)) { objectsChanged(qc, sid); planWritten(qc, sid, plan.tables) } }} />}
       {pending && machine.current && <WhichKey prefix={km!.prefix} ctx={pending} keys={machine.current.bindings(pending).filter(offered())} help={km!.bindings.find((b) => b.Action === 'help' && !b.NoPrefix)?.Key} supported={supported} />}
       {tool === 'search' && <SearchDialog sid={sid} info={i} onClose={() => setTool('')} onOpen={openHit} />}
       {tool === 'users' && <UsersDialog sid={sid} info={i} onPlan={setPlan} onClose={() => setTool('')} />}
