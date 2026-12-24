@@ -461,7 +461,8 @@ test('an entry of a database\'s menu closes the list too: its dialog has the foc
 test('after a double click the keys act on the table that was double-clicked, though the list moved', async ({ page }) => {
   const given: Given = { objects: tables(9), pinned: ['.' + name(8)], recent: ['.' + name(7), '.' + name(6)] }
   await open(page, given)
-  await page.route('**/api/state/touch?*', (r) => { const k = r.request().postDataJSON().Item as string; given.recent = ['.elsewhere', k, ...given.recent!.filter((x) => x !== k)]; return r.fulfill({ json: {} }) })
+  let elsewhere = 0
+  await page.route('**/api/state/touch?*', (r) => { const k = r.request().postDataJSON().Item as string; given.recent = ['.elsewhere_' + elsewhere++, k, ...given.recent!.filter((x) => x !== k)]; return r.fulfill({ json: {} }) })
   const press = async (k: string) => { await page.keyboard.press('Control+d'); await page.keyboard.press(k) }
   const asked = page.getByRole('dialog'), marks = page.getByRole('toolbar', { name: 'Marked items' })
   const names = () => tree(page).locator('[data-sb-item] .flex-1').allInnerTexts()
