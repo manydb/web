@@ -1,4 +1,4 @@
-// (E)WKB -> geometry -> WKT, for grid cells and the quick look map. Point, LineString, Polygon, Multi*, GeometryCollection,
+// (E)WKB -> geometry, for the quick look map. The text of a geometry is the engine's (db.WKT): see geom.ts. Point, LineString, Polygon, Multi*, GeometryCollection,
 // both byte orders, the EWKB SRID flag and Z / M, plus the ISO 1000/2000/3000 type codes.
 // shortcut: no curve / surface types (CircularString, TIN...), those cells stay hex, add them to the switch in read().
 export type Geom =
@@ -54,26 +54,6 @@ export function parseWkb(b: Uint8Array): Parsed | null {
   } catch { return null }
 }
 
-const num = (x: number) => String(x)
-const pt = (c: number[]) => c.map(num).join(' ')
-function body(g: Geom): string {
-  switch (g.type) {
-    case 'Point': return `(${pt(g.c)})`
-    case 'LineString': return `(${g.c.map(pt).join(', ')})`
-    case 'Polygon': return `(${g.c.map((ring) => `(${ring.map(pt).join(', ')})`).join(', ')})`
-    case 'MultiPoint': return `(${g.parts.map((p) => (p.type === 'Point' ? `(${pt(p.c)})` : '')).join(', ')})`
-    case 'MultiLineString': case 'MultiPolygon': return `(${g.parts.map(body).join(', ')})`
-    case 'GeometryCollection': return `(${g.parts.map((p) => wktOf(p, 0)).join(', ')})`
-  }
-}
-const tag = (g: Geom, dims: number) => g.type.toUpperCase() + (dims === 3 ? ' Z' : dims === 4 ? ' ZM' : '')
-function wktOf(g: Geom, dims: number): string {
-  const empty = g.type === 'Point' ? g.c.every((x) => Number.isNaN(x)) : g.type === 'LineString' || g.type === 'Polygon' ? g.c.length === 0 : g.parts.length === 0
-  return empty ? `${tag(g, dims)} EMPTY` : `${tag(g, dims)} ${body(g)}`
-}
-// wkt renders the parsed geometry; an EWKB SRID becomes the usual "SRID=4326;" prefix
-export const wkt = (p: Parsed) => (p.srid ? `SRID=${p.srid};` : '') + wktOf(p.geom, p.dims)
-
 const digit = (c: number) => (c & 15) + (c > 57 ? 9 : 0) // of '0'-'9', 'a'-'f' and 'A'-'F'
 export function hexBytes(h: string): Uint8Array | null {
   if (h.length % 2 || /[^0-9a-f]/i.test(h)) return null
@@ -82,8 +62,7 @@ export function hexBytes(h: string): Uint8Array | null {
   return b
 }
 
-// startsWkb looks at the byte order and the type code alone (the first 5 bytes, as hex): the grid asks this of every binary value on screen,
-// and turning a photo of 1 MB into bytes to find out that it is none takes longer than drawing the page
+// startsWkb looks at the byte order and the type code alone (the first 5 bytes, as hex)
 function startsWkb(head: string): boolean {
   if (!/^0[01][0-9a-f]{8}$/i.test(head)) return false
   const [a, b, c, d] = head.slice(2).match(/../g)!
@@ -100,17 +79,6 @@ export function geomOf(v: string | null): Parsed | null {
   const p = tryAt(o); if (p) return p
   const m = tryAt(o + 8), srid = m && hexBytes(v.slice(o, o + 8)) // MySQL stores 4 bytes SRID (little endian) in front of the WKB
   return m && srid ? { ...m, srid: m.srid ?? new DataView(srid.buffer).getUint32(0, true) } : null
-}
-export const cellWkt = (v: string | null): string | null => { const p = geomOf(v); return p ? wkt(p) : null }
-
-// rowWkt is cellWkt for cell i of a row, read once: the grid draws every row on screen again when the cursor moves. What was read goes
-// away with the row, and a value changed since (a pending edit) is read anew.
-const drawn = new WeakMap<(string | null)[], { v: string; wkt: string | null }[]>()
-export function rowWkt(row: (string | null)[], i: number, v: string): string | null {
-  let seen = drawn.get(row)
-  if (!seen) drawn.set(row, (seen = []))
-  if (seen[i]?.v !== v) seen[i] = { v, wkt: cellWkt(v) }
-  return seen[i].wkt
 }
 
 // ---- map: the geometry as SVG paths in a fitted box ----------------------------------------------------------

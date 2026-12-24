@@ -8,7 +8,8 @@ import { CELL_FULL, MAX_FILE, base64Of, bytesOfHex, hexOfBytes, isBinCell, isLar
 import { LargeValue } from './LargeValue'
 import { reformat } from '../../utils/jsonText'
 import { keepBreaks } from '../../utils/lineBreaks'
-import { draw, geomOf, wkt } from '../../utils/wkb'
+import { draw, geomOf } from '../../utils/wkb'
+import { isCutGeom } from '../../utils/geom'
 import { manyLines } from '../../utils/failure'
 import { hardToType, sqlParts } from '../../utils/bidi'
 import { markOrder } from '../../utils/visible'
@@ -24,7 +25,7 @@ const pretty = (t: string) => {
 }
 
 // note says why the cell cannot be edited right now
-type Props = { col: string; value: string | null; readOnly?: boolean; note?: string; onDone: (v: Val | undefined, move?: 1 | -1) => void; imagePreview?: boolean; decodeSpatial?: boolean }
+type Props = { col: string; value: string | null; readOnly?: boolean; note?: string; onDone: (v: Val | undefined, move?: 1 | -1) => void; imagePreview?: boolean; geom?: string /* the text of a geometry, as the engine writes it */ }
 
 // CellEditor opens one cell. A large value shows its start, size and type (LargeValue), and all of it only when it is asked for.
 // The value may change under it, when the rows are read again: the new one shows while nothing was typed; after that the editor stays as it is.
@@ -44,7 +45,7 @@ export function CellEditor(given: Props) {
 // Text / Hex switches the view (hex is editable); binary bytes show as UTF-8 text, read-only.
 // move: the Tab key saved the cell and wants the editor on the next (1) or previous (-1) cell
 // large: a large value of which all was asked for
-function Editor({ col, value, readOnly, note, onDone, imagePreview = true, decodeSpatial = true, large, onLarge, touched }: Props & { large: boolean; touched: { current: boolean }; onLarge: (v: string) => void }) {
+function Editor({ col, value, readOnly, note, onDone, imagePreview = true, geom, large, onLarge, touched }: Props & { large: boolean; touched: { current: boolean }; onLarge: (v: string) => void }) {
   const [imgBad, setImgBad] = useState(false) // the bytes look like an image (magic number) but the browser cannot decode them
   const [forceBin, setForceBin] = useState(false) // a binary file was loaded into a cell that held text
   const origBin = useMemo(() => isBinCell(value), [value]), bin = origBin || forceBin
@@ -57,9 +58,10 @@ function Editor({ col, value, readOnly, note, onDone, imagePreview = true, decod
   const [jsonLike] = useState(() => /^\s*[{[]/.test(start)) // decided on open, so the colours stay while a bracket is half typed
   const layer = useRef<HTMLDivElement>(null)
   const media = useMemo(() => (origBin && imagePreview ? sniff(orig) : null), [value, imagePreview]) // eslint-disable-line react-hooks/exhaustive-deps
-  const geo = useMemo(() => (decodeSpatial ? geomOf(value) : null), [value, decodeSpatial])
+  const geo = useMemo(() => (geom !== undefined ? geomOf(value) : null), [value, geom])
   const drawing = useMemo(() => (geo ? draw(geo.geom) : null), [geo])
-  const [mode, setMode] = useState<'text' | 'hex' | 'tree' | 'base64' | 'image' | 'wkt' | 'map'>(media?.kind === 'image' ? 'image' : drawing ? 'map' : large && origBin ? 'hex' : 'text')
+  const [wkt, setWkt] = useState(geom ?? ''), wktEdits = geom !== undefined && !readOnly && !isCutGeom(geom), wktDirty = wktEdits && wkt !== geom // the engine turns it into bytes
+  const [mode, setMode] = useState<'text' | 'hex' | 'tree' | 'base64' | 'image' | 'wkt' | 'map'>(media?.kind === 'image' ? 'image' : wktEdits ? 'wkt' : drawing ? 'map' : large && origBin ? 'hex' : 'text')
   const [imgUrl, setImgUrl] = useState('')
   useEffect(() => { // the image is a blob URL made from the cell's bytes, revoked when the dialog goes
     if (media?.kind !== 'image') return
@@ -72,18 +74,19 @@ function Editor({ col, value, readOnly, note, onDone, imagePreview = true, decod
   const hexBytes = useMemo(() => bytesOfHex(hex), [hex])
   const badHex = mode !== 'hex' ? '' : !hexBytes ? 'Hex needs pairs of 0-9 a-f.' : !bin && textOf(hexBytes) === null ? 'These bytes are not UTF-8 text, and this cell holds text.' : ''
   const hexDirty = hex !== origHex || forceBin
-  touched.current = hexDirty || typed !== start
+  touched.current = wktDirty || hexDirty || typed !== start
   // invalid sequences become U+FFFD. Of a large value only the start is read: laying out megabytes of what is no text takes minutes
   const decoded = (b: Uint8Array) => new TextDecoder().decode(large ? b.subarray(0, START) : b)
   const minify = (t: string) => reformat(t, 0) ?? t
   // a text cell has one value behind both views: what was typed in one is there in the other
   const view = (to: typeof mode) => {
-    if (badHex) return
+    if (badHex || wktDirty) return
     if (!bin && to === 'hex' && mode !== 'hex') setHex(typed === start ? origHex : hexOfBytes(new TextEncoder().encode(typed)))
     if (!bin && mode === 'hex' && to !== 'hex') { const t = hexDirty ? textOf(hexBytes!)! : start; if (t !== typed) { setText(t); setBase(t) } }
     setMode(to)
   }
   const save = (move?: 1 | -1) => {
+    if (mode === 'wkt') return onDone(wktDirty ? wkt : undefined, move)
     if (mode === 'hex' || bin) { // bytes are edited as hex; the other views of them only show
       if (badHex || !hexBytes) return
       if (!hexDirty) return onDone(undefined, move)
@@ -92,11 +95,11 @@ function Editor({ col, value, readOnly, note, onDone, imagePreview = true, decod
     onDone(typed === start ? undefined : typed, move)
   }
   // Escape and Cancel say no to the edit, as in the terminal; a click beside the dialog may be a slip, so it asks before typed text goes
-  const outside = async () => { if ((mode === 'hex' || bin ? hexDirty : typed !== start) && !(await confirm('Discard the changes to this cell?', undefined, 'Discard'))) return; onDone(undefined) }
+  const outside = async () => { if ((mode === 'wkt' ? wktDirty : mode === 'hex' || bin ? hexDirty : typed !== start) && !(await confirm('Discard the changes to this cell?', undefined, 'Discard'))) return; onDone(undefined) }
   const preview = bin // a decoded view of bytes: read-only
-  const shown = mode === 'hex' ? hex : mode === 'base64' ? base64Of(hexBytes ?? orig) : mode === 'wkt' ? (geo ? wkt(geo) : '') : preview ? decoded(hexBytes ?? orig) : text
+  const shown = mode === 'hex' ? hex : mode === 'base64' ? base64Of(hexBytes ?? orig) : mode === 'wkt' ? wkt : preview ? decoded(hexBytes ?? orig) : text
   const coloured = mode === 'text' && jsonLike && shown.length < 200000 // JSON is drawn in colour behind the text box, which keeps the typing
-  const readOnlyView = !!readOnly || mode === 'base64' || mode === 'wkt' || (mode === 'text' && preview)
+  const readOnlyView = !!readOnly || mode === 'base64' || (mode === 'wkt' && !wktEdits) || (mode === 'text' && preview)
   const long = useMemo(() => { const t = preview ? shown : base; return mode !== 'text' ? '' : manyLines(t) ? 'high' : hardToType(t) ? (t.length > 700 || t.split('\n').length > 10 ? 'high' : 'low') : '' }, [mode, preview, preview ? shown : base]) // decided by what was opened, so the box does not change while it is typed in
   const [tall] = useState(() => start.length > 700 || start.split('\n').length > 10) // decided on open too: a short value gets a low box, a document a high one
   const keys = (e: React.KeyboardEvent) => {
@@ -110,7 +113,7 @@ function Editor({ col, value, readOnly, note, onDone, imagePreview = true, decod
     const b = new Uint8Array(await f.arrayBuffer())
     const t = origBin ? null : textOf(b)
     if (t === null && b.length > MAX_FILE) return setRefused('That file is larger than 8 MB')
-    setRefused('')
+    setRefused(''); setWkt(geom ?? '')
     const v = t ?? '\\x' + hexOfBytes(b, '')
     if (isLarge(v)) return onLarge(v)
     if (t !== null) { setText(t); setBase(t); setMode('text'); setForceBin(false) } else {
@@ -118,9 +121,9 @@ function Editor({ col, value, readOnly, note, onDone, imagePreview = true, decod
     }
   }
   const saveFile = async () => {
-    const bytes = mode === 'hex' || bin ? hexBytes : new TextEncoder().encode(typed)
+    const bytes = wktDirty ? new TextEncoder().encode(wkt) : mode === 'hex' || bin ? hexBytes : new TextEncoder().encode(typed)
     if (!bytes) return
-    const n = await ask('Save as', bin || mode === 'hex' ? 'cell.bin' : isJson ? 'cell.json' : 'cell.txt')
+    const n = await ask('Save as', wktDirty ? 'cell.txt' : bin || mode === 'hex' ? 'cell.bin' : isJson ? 'cell.json' : 'cell.txt')
     if (n) saveBlob(new Blob([bytes as BlobPart]), n)
   }
   return (
@@ -128,14 +131,14 @@ function Editor({ col, value, readOnly, note, onDone, imagePreview = true, decod
       {note && <p className="m-0 mb-2 text-ink-2" role="status">{note}</p>}
       {value === null && <p className="m-0 mb-2 text-ink-2">This cell is NULL.</p>}
       <div className="flex items-center gap-2 mb-2.5 flex-wrap">
-        <div role="group" aria-label="View" className="seg">
-          <button disabled={!!badHex} aria-pressed={mode === 'text'} onClick={() => view('text')}>{isJson ? 'Raw' : 'Text'}</button>
-          {isJson && <button disabled={!!badHex} aria-pressed={mode === 'tree'} onClick={() => view('tree')}>Tree</button>}
-          <button aria-pressed={mode === 'hex'} onClick={() => view('hex')}>Hex</button>
-          {bin && <button disabled={!!badHex} aria-pressed={mode === 'base64'} onClick={() => view('base64')}>Base64</button>}
-          {media?.kind === 'image' && <button disabled={!!badHex} aria-pressed={mode === 'image'} onClick={() => view('image')}>Image</button>}
-          {geo && <button disabled={!!badHex} aria-pressed={mode === 'wkt'} onClick={() => view('wkt')}>WKT</button>}
-          {drawing && <button disabled={!!badHex} aria-pressed={mode === 'map'} onClick={() => view('map')}>Map</button>}
+        <div role="group" aria-label="View" className="seg" title={wktDirty ? 'Save the change first: the other views show the stored value' : undefined}>
+          <button disabled={!!badHex || wktDirty} aria-pressed={mode === 'text'} onClick={() => view('text')}>{isJson ? 'Raw' : 'Text'}</button>
+          {isJson && <button disabled={!!badHex || wktDirty} aria-pressed={mode === 'tree'} onClick={() => view('tree')}>Tree</button>}
+          <button disabled={wktDirty} aria-pressed={mode === 'hex'} onClick={() => view('hex')}>Hex</button>
+          {bin && <button disabled={!!badHex || wktDirty} aria-pressed={mode === 'base64'} onClick={() => view('base64')}>Base64</button>}
+          {media?.kind === 'image' && <button disabled={!!badHex || wktDirty} aria-pressed={mode === 'image'} onClick={() => view('image')}>Image</button>}
+          {geom !== undefined && <button disabled={!!badHex || wktDirty} aria-pressed={mode === 'wkt'} onClick={() => view('wkt')}>WKT</button>}
+          {drawing && <button disabled={!!badHex || wktDirty} aria-pressed={mode === 'map'} onClick={() => view('map')}>Map</button>}
         </div>
         {media?.kind === 'pdf' && <button onClick={openPdf}>Open in viewer</button>}
         {mode === 'text' && isJson && !readOnly && <div role="group" aria-label="JSON" className="flex gap-1.5">
@@ -157,7 +160,7 @@ function Editor({ col, value, readOnly, note, onDone, imagePreview = true, decod
               {/* the colours lie under the text field, which cannot set a word apart: the colours must not either */}
               {coloured && <div ref={layer} aria-hidden className="absolute inset-0 overflow-hidden pointer-events-none [&_bdi]:[unicode-bidi:normal] font-mono text-body leading-[1.6] px-3 pt-2.5 pb-[26px] border border-transparent whitespace-pre" dangerouslySetInnerHTML={{ __html: colour(shown, null) + '\n' }} />}
               <textarea className={`block font-mono w-full rounded-lg ${tall ? 'min-h-[40vh]' : 'min-h-[min(250px,40vh)]'} max-h-[60vh] resize-y text-body leading-[1.6] px-3 py-2.5 bg-canvas${coloured ? ' relative !bg-transparent text-transparent caret-ink whitespace-pre overflow-auto' : ''}`} aria-label={`Value of ${col}`} dir={coloured ? undefined : 'auto'} value={shown} readOnly={readOnlyView} autoFocus spellCheck={false} wrap={coloured ? 'off' : undefined} onScroll={(e) => { const l = layer.current; if (l) { l.scrollTop = e.currentTarget.scrollTop; l.scrollLeft = e.currentTarget.scrollLeft } }}
-              onChange={(e) => (mode === 'hex' ? setHex(e.target.value) : setText(e.target.value))}
+              onChange={(e) => (mode === 'hex' ? setHex : mode === 'wkt' ? setWkt : setText)(e.target.value)}
               onKeyDown={keys} />
             </div>}
       {(badHex || refused) && <div role="alert" className="mt-2 text-del">{badHex || refused}</div>}
@@ -165,7 +168,7 @@ function Editor({ col, value, readOnly, note, onDone, imagePreview = true, decod
         <button className="btn-ghost" onClick={saveFile}>Save to file…</button>
         <button className="btn-ghost" onClick={() => openInWindow(col, jsonLike && (mode === 'tree' || mode === 'text') ? sqlParts(markOrder(text), 'mongo') : markOrder(shown))} title="Show this value in a window of its own">Open in window</button>
         {!readOnly && <label className="inline-flex"><input type="file" className="sr-only peer" aria-label="Load from file" onChange={(e) => { load(e.target.files?.[0]); e.target.value = '' }} /><span className="btn-ghost border border-transparent rounded-md font-medium leading-5 cursor-pointer peer-focus-visible:outline-2 peer-focus-visible:outline-accent">Load from file…</span></label>}
-        {!readOnly && <span className="ml-auto whitespace-nowrap text-ink-2 font-mono text-small">{mode === 'hex' || bin ? `${hexBytes?.length ?? 0} bytes` : `${shown.length} characters`}</span>}
+        {!readOnly && <span className="ml-auto whitespace-nowrap text-ink-2 font-mono text-small">{mode !== 'wkt' && (mode === 'hex' || bin) ? `${hexBytes?.length ?? 0} bytes` : `${shown.length} characters`}</span>}
       </div>
       <div className={ACTIONS}>
         {!readOnly && <>
