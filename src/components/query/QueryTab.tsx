@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import CodeMirror from '@uiw/react-codemirror'
 import { MySQL, PostgreSQL, StandardSQL } from '@codemirror/lang-sql'
 import { EditorSelection, EditorState, Prec } from '@codemirror/state'
-import { LanguageSupport, foldEffect, foldedRanges, unfoldEffect } from '@codemirror/language'
+import { LanguageSupport, indentUnit, foldEffect, foldedRanges, unfoldEffect } from '@codemirror/language'
 import { EditorView as View, crosshairCursor, highlightWhitespace, keymap, rectangularSelection, type EditorView } from '@codemirror/view'
 import { SearchQuery, findNext, findPrevious, getSearchQuery, openSearchPanel, selectNextOccurrence, selectSelectionMatches, setSearchQuery } from '@codemirror/search'
 import { autocompletion, closeCompletion } from '@codemirror/autocomplete'
@@ -81,6 +81,9 @@ const tabText = (stmt: string) => { const code = stmt.replace(/^(?:\s*(?:--[^\n]
 
 // built is the query builder's: its statement runs here in place of the editor's, and its controls stand where the editor does
 export type Built = { sql: string; write: () => Promise<string>; above: ReactNode; tools: ReactNode }
+
+// [editor] indent and indent_width: what Tab and a new line after a bracket write
+const indents = (indent: string, width: number) => [indentUnit.of(indent === 'tabs' ? '\t' : ' '.repeat(width || 4)), EditorState.tabSize.of(width || 4)]
 
 export function QueryTab({ built, onBuild, sid, info, meta, initial, notify, shown, autorun, fresh, tabKey, saved: savedTo, onText, onCancel, onDirty, onTx, onClose, onSaved, onSql }: { built?: Built; onBuild?: () => void; sid: string; info: SessionInfo; meta: Meta; initial: string; tabKey: string; notify: (m: string) => void; shown?: boolean; autorun?: boolean; fresh?: boolean; saved?: SavedRef; onText?: (t: string) => void; onCancel?: () => void; onDirty?: (dirty: boolean, lost?: number) => void; onTx?: (open: boolean) => void; onClose?: () => void; onSaved?: (q?: SavedRef) => void; onSql?: (text: string) => void }) {
   const [vimOn, setVimOn] = useState(() => flag('manydb-vim'))
@@ -699,9 +702,10 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, notify, sho
     ])),
     rectangularSelection(), crosshairCursor(), // Alt-drag with the mouse
     ...(wrap ? [View.lineWrapping] : []),
+    ...indents(cfg(meta, 'editor', 'indent', 'spaces'), Number(cfg(meta, 'editor', 'indentWidth', 4))),
     sqlBidi,
     completion,
-  ], [vim, invis, wrap, completion]) // eslint-disable-line react-hooks/exhaustive-deps
+  ], [vim, invis, wrap, completion, meta]) // eslint-disable-line react-hooks/exhaustive-deps
   const setup = useMemo(() => ({ lineNumbers: true, foldGutter: true, autocompletion: false, closeBrackets: cfg<boolean>(meta, 'editor', 'closeBraces', true) !== false, highlightActiveLine: cfg<boolean>(meta, 'editor', 'highlightCurrent', true) !== false, highlightActiveLineGutter: cfg<boolean>(meta, 'editor', 'highlightCurrent', true) !== false }), [meta])
   // a result of the database before a switch stays to read: an edit or the next rows would come from the table of the same name here
   const cur = useMemo(() => {
