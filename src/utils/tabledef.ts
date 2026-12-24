@@ -185,5 +185,16 @@ export function carryOver(d: Draft, was: Draft, now: Draft): { d: Draft; left: s
     return out.map((x) => merged.get(x)!)
   }
   const [cols, idx, fks] = KINDS.map(([k, what]) => list(k, what))
-  return { d: { name: d.name === was.name ? now.name : d.name, cols: cols as DraftCol[], idx: idx as DraftIdx[], fks: fks as DraftFk[] }, left, both }
+  // a column that the draft knew and the table does not have any more takes what the draft puts on it along
+  const names = (l: Row[]) => new Set(l.flatMap((c) => (c.orig ? [c.orig, c.name] : [c.name]))), has = names(cols), knew = names(d.cols), known = (n: string) => has.has(n) || knew.has(n)
+  const lost = (k: 'idx' | 'fks', what: string, l: Row[]) => l.flatMap((r) => {
+    const base = r.orig ? (now[k] as Row[]).find((x) => x.orig === r.orig) : undefined, on = (r as DraftIdx | DraftFk).cols
+    if (r.gone || (now[k] as Row[]).includes(r) || on === (base as DraftIdx | undefined)?.cols) return [r]
+    if (!splitKeys(on, known).some((c) => { const n = keyPart(c, known)[0]; return knew.has(n) && !has.has(n) })) return [r]
+    const name = `${what} ${base ? called(base) : r.name || `on ${on}`}`, at = both.indexOf(name)
+    if (at >= 0) both.splice(at, 1)
+    left.push(name)
+    return base ? [base] : []
+  })
+  return { d: { name: d.name === was.name ? now.name : d.name, cols: cols as DraftCol[], idx: lost('idx', 'index', idx) as DraftIdx[], fks: lost('fks', 'foreign key', fks) as DraftFk[] }, left, both }
 }
