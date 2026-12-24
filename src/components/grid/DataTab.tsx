@@ -10,7 +10,7 @@ import { Select } from '../shell/Select'
 import { Sql } from '../shell/Sql'
 import { apart } from '../../utils/bidi'
 import { markOrder } from '../../utils/visible'
-import { gridNames } from '../../utils/columns'
+import { derived, gridNames } from '../../utils/columns'
 import { FilterBar } from './FilterBar'
 import { Grid, show, type GridRow, type Range } from './Grid'
 import { useHeldResults } from './useHeldResults'
@@ -493,10 +493,10 @@ export function DataTab({ sid, info: session, meta, obj, notify, active, initFil
     const get = await wholes(picked); if (!get) return
     const cellsOf = (r: GridRow) => r.cells.map((_, i) => get(r, i))
     const loaded = picked.filter((r) => r.state !== 'new'), whole = new Map<string, { vals: Insert['vals']; like?: string }>()
-    const invisible = cols.data?.some((c) => c.Invisible) // SELECT * leaves them out: they are read by name
+    const invisible = cols.data?.some((c) => c.Invisible && !derived(c)) // SELECT * leaves them out: they are read by name
     if ((hidden.length || invisible || res.docsLeft) && loaded.length) {
       try {
-        const full = await api<ResultData>('POST', `${base}/rows`, { ref: obj, filters, sort, columns: invisible ? cols.data!.map((c) => c.Name) : [], limit, offset, at: beside })
+        const full = await api<ResultData>('POST', `${base}/rows`, { ref: obj, filters, sort, columns: invisible ? cols.data!.filter((c) => !derived(c)).map((c) => c.Name) : [], limit, offset, at: beside })
         if (full.resultId) beacon(`/sessions/${sid}/results/${full.resultId}`)
         const at = wholeRows(res.columns, loaded.map(cellsOf), full), rest = full.columns.map((c) => ({ ...c, auto: c.auto || res.columns.some((s) => s.name === c.name) })) // auto: not taken from here
         if (at.includes(-1)) return notify('Not duplicated: a row is not the same on the server any more. Reload the table')
