@@ -87,6 +87,7 @@ test('a draft is carried over to the table as it is now: what fits stays, what h
   const now = draftOf('t', [col('id', { PK: true }), col('a', { Type: 'varchar' }), col('zz'), col('c', { Nullable: false })], [{ Name: 'ia', Columns: ['a'] }, { Name: 'iz', Columns: ['zz'] }], [{ Name: '', Columns: ['a'], RefTable: 'x', RefColumns: ['id'] }])
   assert.deepEqual(changedMeanwhile(was, now), ['column a is another one', 'column zz is new', 'column c is another one', 'column b is gone', 'index iz is new'])
   assert.deepEqual(changedMeanwhile(was, { ...was, cols: [...was.cols].reverse() }), ['its columns have another order'])
+  assert.deepEqual(changedMeanwhile(was, { ...was, name: 't2' }), ['it is called t2 now'])
 
   const mine = structuredClone(was)
   mine.cols[1].name = 'a2'; mine.cols[2].type = 'int'; mine.cols[3].type = 'json'
