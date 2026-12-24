@@ -13,7 +13,7 @@ type Answer = { statement: string; nodes: Node[]; suggestions?: Suggestion[]; su
 
 // onParams: the statement has parameters without a value (the answer lists them), so the values have to be asked for first
 export function ExplainDialog({ sid, body, onClose, onParams, onSql, notify }: { sid: string; body: Record<string, unknown>; onClose: () => void; onParams: (e: ApiError) => void; onSql?: (text: string) => void; notify: (m: string) => void }) {
-  const q = useQuery({ queryKey: ['explain', sid, body], queryFn: () => api<Answer>('POST', `/sessions/${sid}/explain`, body), gcTime: 0, retry: false })
+  const q = useQuery({ queryKey: ['explain', sid, body], queryFn: ({ signal }) => api<Answer>('POST', `/sessions/${sid}/explain`, body, signal), gcTime: 0, retry: false })
   const asks = q.error instanceof ApiError && q.error.status === 422 && q.error.body.params ? q.error : null
   useEffect(() => { if (asks) onParams(asks) }, [asks]) // eslint-disable-line react-hooks/exhaustive-deps
   return (
