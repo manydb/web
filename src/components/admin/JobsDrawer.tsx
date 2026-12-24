@@ -1,18 +1,19 @@
 // The jobs centre. One list of background jobs (import, export, backup, restore, search, diff) with progress, stop, download and dismiss.
 // useJobs polls the list (every second while the drawer is open or a job runs, slowly otherwise), counts the running ones for the status bar,
 // and sends a desktop notification when a job finishes while the page is hidden.
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ApiError, NoAnswer, api, download, saveBlob, type JobRow, type MenuItem } from '../../utils/api'
+import { ApiError, NoAnswer, api, download, saveBlob, type Job, type JobRow, type MenuItem } from '../../utils/api'
+import { copyText } from '../../utils/copy'
 import { desktopNotify } from '../../utils/theme'
 import { whyNot } from '../../utils/menus'
+import { Dialog } from '../shell/Dialogs'
 import { Icon } from '../shell/Icon'
 import { Splitter } from '../shell/Splitter'
+import { ACTIONS, msg } from '../shell/ui'
 
 // which entries show for a job; unknown actions are hidden rather than guessed at
-export const jobShows = (action: string, j: { done: boolean; file?: string; err?: string }) => (action === 'cancel' ? !j.done : action === 'download' ? j.done && !!j.file && !j.err : action === 'close' ? j.done : false)
-
-const msg = (e: unknown) => (e instanceof Error ? e.message : String(e))
+export const jobShows = (action: string, j: { done: boolean; file?: string; err?: string; lines?: string[] }) => (action === 'cancel' ? !j.done : action === 'message' ? j.done && (!!j.err || !!j.lines?.length) : action === 'download' ? j.done && !!j.file && !j.err : action === 'close' ? j.done : false)
 
 export function useJobs(sid: string, open: boolean) {
   const last = useRef<Map<string, boolean>>(new Map())
@@ -39,12 +40,13 @@ export function JobsDrawer({ sid, jobs, items, notify, onClose, refetch }: { sid
   const stop = (j: JobRow) => api('POST', `/sessions/${sid}/jobs/${j.id}/cancel`).then(refetch, fail('Could not stop'))
   const dismiss = (j: JobRow) => api('DELETE', `/sessions/${sid}/jobs/${j.id}`).then(refetch, fail('Could not dismiss'))
   const get = async (j: JobRow) => { try { const f = await download(`/sessions/${sid}/jobs/${j.id}/file`); saveBlob(f.blob, f.name || j.file) } catch (e) { fail('Could not download')(e) } }
+  const [read, setRead] = useState<JobRow | null>(null) // the job whose message is open
   // the buttons come from meta.menus.jobs (labels and order); entries only the terminal can do are greyed with the reason
-  const given: MenuItem[] = items?.length ? items.filter((it) => ['cancel', 'download', 'close'].includes(it.action)) : [{ label: 'Stop', action: 'cancel' }, { label: 'Download', action: 'download', ui: 'web' }]
+  const given: MenuItem[] = items?.length ? items.filter((it) => ['cancel', 'message', 'download', 'close'].includes(it.action)) : [{ label: 'Stop', action: 'cancel' }, { label: 'Show message', action: 'message' }, { label: 'Download', action: 'download', ui: 'web' }]
   const menu = given.some((it) => it.action === 'close') ? given : [...given, { label: 'Dismiss', action: 'close' }] // a finished job can always be dismissed
   const show = (it: MenuItem, j: JobRow) => jobShows(it.action, j)
   // an action this drawer does not know does nothing (the menu is server-driven metadata)
-  const run = (it: MenuItem, j: JobRow) => (it.action === 'cancel' ? stop(j) : it.action === 'download' ? get(j) : it.action === 'close' ? dismiss(j) : notify(`Unknown job action "${it.action}"`))
+  const run = (it: MenuItem, j: JobRow) => (it.action === 'cancel' ? stop(j) : it.action === 'message' ? setRead(j) : it.action === 'download' ? get(j) : it.action === 'close' ? dismiss(j) : notify(`Unknown job action "${it.action}"`))
   return (
     <div className="relative w-[clamp(240px,var(--dr-w,340px),34vw)] flex-none border-l border-rule flex flex-col min-h-0 bg-panel max-[760px]:fixed max-[760px]:z-30 max-[760px]:inset-0 max-[760px]:w-full" role="region" aria-label="Jobs" data-ctx="jobs">
       <Splitter pane="dr" edge="left" label="Resize the side panel" />
@@ -69,6 +71,26 @@ export function JobsDrawer({ sid, jobs, items, notify, onClose, refetch }: { sid
           </div>
         ))}
       </div>
+      {read && <JobMessage sid={sid} job={read} notify={notify} onClose={() => setRead(null)} />}
     </div>
+  )
+}
+
+// All there is to read about a finished job: why it failed, then what its tool printed (the list has only the last lines of that).
+function JobMessage({ sid, job, notify, onClose }: { sid: string; job: JobRow; notify: (m: string) => void; onClose: () => void }) {
+  const q = useQuery({ queryKey: ['job-message', sid, job.id], queryFn: () => api<Job>('GET', `/sessions/${sid}/jobs/${job.id}`), gcTime: 0, retry: false })
+  const out = q.data?.lines ?? []
+  const text = [job.err, out.length > 0 && (job.err ? 'Output:\n' : '') + out.join('\n')].filter(Boolean).join('\n\n')
+  return (
+    <Dialog title={job.title || job.id} onClose={onClose} wide="mid">
+      {job.err && <div className="text-del whitespace-pre-wrap wrap-anywhere">{job.err}</div>}
+      {q.isLoading && <div className="text-ink-2 mt-2">Loading…</div>}
+      {q.error && <div className="text-del mt-2" role="alert">Could not load the output: {msg(q.error)}</div>}
+      {out.length > 0 && <pre className="mt-3" tabIndex={0} role="region" aria-label="Output">{out.join('\n')}</pre>}
+      <div className={ACTIONS}>
+        <button disabled={q.isLoading} onClick={() => copyText(text).then(() => notify('Copied the message'), (e) => notify(msg(e)))}>Copy</button>
+        <button className="btn-primary" autoFocus onClick={onClose}>Close</button>
+      </div>
+    </Dialog>
   )
 }

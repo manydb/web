@@ -1,7 +1,7 @@
 // Run: node --test tests/pending.test.mjs
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { droppedEdits, elements, sameElement, emptyPend, goneColumns, pendCount, withoutColumns, pendOf, setEdit, editedMap, leftOver, savedPart, deleteOrder, onNewRows, rowsMoved, toggleDelete, dupVals, wholeRows, insertsBody, planBody, rowsAway, selectedRows, takeStep, discardQuestion } from '../src/utils/pending.ts'
+import { addUnder, inPlace, rowAbove, storedRow, withNew, droppedEdits, elements, sameElement, emptyPend, goneColumns, pendCount, withoutColumns, pendOf, setEdit, editedMap, leftOver, savedPart, deleteOrder, onNewRows, rowsMoved, toggleDelete, dupVals, wholeRows, insertsBody, planBody, rowsAway, selectedRows, takeStep, discardQuestion } from '../src/utils/pending.ts'
 
 const cols = [{ name: 'id', pk: true }, { name: 'name' }]
 const cells = [['1', 'a'], ['2', null]]
@@ -187,4 +187,28 @@ test('a staged change stays on an element of a list only while its place holds t
   assert.equal(elements('redis', hash), undefined) // a field is a name, as is the key of a table that has a column called index
   assert.equal(elements('postgres', list('a')), undefined)
   assert.equal(sameElement(undefined, undefined, 'r["f"]'), true)
+})
+
+test('a new row stands under the row it was made on, and one behind the last row stays there', () => {
+  const rows = ['r1', 'r2', 'r3'].map((key) => ({ key })), n = (id) => ({ id, vals: {} }), order = (ins, l = rows) => withNew(l, ins, (x) => ({ key: 'n' + x.id })).map((r) => r.key).join(' ')
+  let ins = addUnder([], [n(1)], 'r2')
+  ins = addUnder(ins, [n(2)], 'n1') // a copy of the copy
+  assert.equal(order(ins), 'r1 r2 n1 n2 r3')
+  ins = addUnder(ins, [n(3), n(4)], 'r2') // the original again: right under it
+  ins = addUnder(ins, [n(5)], 'n3')
+  assert.equal(order(ins), 'r1 r2 n3 n5 n4 n1 n2 r3')
+  ins = addUnder(addUnder(addUnder(ins, [n(6)], 'r1'), [n(7)], null), [n(8)], 'r3')
+  assert.equal(order(ins), 'r1 n6 r2 n3 n5 n4 n1 n2 r3 n8 n7')
+  assert.equal(order(ins, [rows[2], rows[1], rows[0]]), 'r3 n8 r2 n3 n5 n4 n1 n2 r1 n6 n7') // sorted: with their rows
+  assert.equal(order(ins, [rows[0]]), 'r1 n6 n3 n5 n4 n1 n2 n7 n8') // rows that are not there any more
+  assert.deepEqual(order(ins.filter((x) => x.id !== 1)), 'r1 n6 r2 n3 n5 n4 n2 r3 n8 n7') // the others stay when one goes
+  const p = inPlace({ ...emptyPend(), inserts: ins }, withNew(rows, ins, (x) => ({ key: 'n' + x.id })))
+  assert.deepEqual(p.inserts.map((x) => x.id), [6, 3, 5, 4, 1, 2, 8, 7]) // sent in the order of the page
+  assert.deepEqual([rowAbove([...rows, { key: 'n1' }], 'n1', emptyPend()), rowAbove([...rows, { key: 'n1' }], 'n1', { ...emptyPend(), inserts: [n(1)] }), rowAbove(rows, 'r2', emptyPend())], ['r3', undefined, undefined])
+  const cols = [{ name: 'id', pk: true }, { name: 'v' }]
+  const moved = onNewRows({ ...emptyPend(), inserts: [{ id: 1, vals: {}, under: 'r0' }, { id: 2, vals: {}, under: 'r1' }] }, cols, [['1', 'a'], ['2', 'b']], [['3', 'c'], ['1', 'a']])
+  assert.deepEqual(moved.p.inserts.map((x) => x.under), ['r1', undefined])
+  assert.equal(moved.uncopied, 0)
+  assert.equal(storedRow({ id: 1, vals: { id: '7', v: 'x' } }, cols, [['1', 'a'], ['7', 'x']]), 1)
+  assert.equal(storedRow({ id: 1, vals: { v: 'x' } }, cols, [['1', 'x']]), -1) // the server made the key
 })
