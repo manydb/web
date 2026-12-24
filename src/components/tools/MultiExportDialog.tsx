@@ -36,7 +36,8 @@ export function MultiExportDialog({ sid, info, initial, onClose, notify }: { sid
   const [picked, setPicked] = useState<Set<string>>(new Set(initial.map((o) => at(o.Schema, o.Name))))
   const [open, setOpen] = useState<Set<string>>(new Set(initial.length ? initial.map((o) => o.Schema) : [info.caps.Schemas ? info.schema : '']))
   const [format, setFormat] = useState('csv'), [gzip, setGzip] = useState(false), [structure, setStructure] = useState(false), [invisible, setInvisible] = useState(false)
-  const [header, setHeader] = useState(true), [pattern, setPattern] = useState('')
+  const [headerSet, setHeader] = useState<boolean | null>(null), [pattern, setPattern] = useState('')
+  const header = headerSet ?? meta?.export?.header ?? true // [export] header until the box is clicked
   const [state, setState] = useState(''), [err, setErr] = useState(''), [busy, setBusy] = useState(false)
   const abort = useRef<AbortController | null>(null)
   const running = useRef('') // the server's job: a cancel stops it there too
