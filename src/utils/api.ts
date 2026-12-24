@@ -237,7 +237,7 @@ export type Column = { Name: string; Type: string; Nullable: boolean; Default: s
 export type Filter = { Column: string; Op: string; Value: string; Enabled: boolean }
 export type FilterSet = { Filters: Filter[]; Or: boolean }
 export type Sort = { Column: string; Desc: boolean }
-export type ResultCol = { name: string; type: string; pk?: boolean; auto?: boolean; id?: string } // auto: the server gives a new row its value; id: tells two result columns of one name apart (columnIds)
+export type ResultCol = { name: string; type: string; pk?: boolean; auto?: boolean; computed?: boolean; id?: string } // auto: the server gives a new row its value; computed: it refuses a value for it; id: tells two result columns of one name apart (columnIds)
 export type ResultData = {
   resultId?: string; columns: ResultCol[]; cells: (string | null)[][]; docs?: string[]; affected: number
   cutId?: string // some large binary cells are cut (utils/cutcell.ts): the result on the server that has them whole
