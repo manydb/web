@@ -1,7 +1,7 @@
 // Run: node --test tests/tabledef.test.mjs
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { changeCount, draftOf, newDef, oldDef, joinKeys, splitKeys } from '../src/utils/tabledef.ts'
+import { carryOver, changeCount, changedMeanwhile, draftOf, newDef, oldDef, joinKeys, splitKeys } from '../src/utils/tabledef.ts'
 
 test('P1-09: expression index entries and untouched rows do not block a structure edit', () => {
   const cols = [{ Name: 'email', Type: 'text', Nullable: false, Default: '', HasDef: false, PK: false, Extra: '' }]
@@ -61,4 +61,52 @@ test('a loaded column without a type (SQLite) does not block a change of another
   assert.deepEqual(newDef('', d, base).Columns.map((c) => [c.Name, c.Type]), [['a', ''], ['c', 'TEXT']])
   d.cols[1].type = ''
   assert.throws(() => newDef('', d, base), /name and a data type/)
+})
+
+test('a deleted column takes its foreign keys with it, not one whose columns were typed', () => {
+  const key = (Name, ...Columns) => ({ Name, Columns, RefSchema: 'public', RefTable: 'p', RefColumns: Columns.map(() => 'id'), OnDelete: 'CASCADE' })
+  const base = draftOf('c', [col('id'), col('pid'), col('a')], [], [key('c_pid', 'pid'), key('c_both', 'a', 'pid'), key('c_a', 'a')], 'public'), d = structuredClone(base)
+  d.cols[1].gone = true
+  d.fks[0].onDelete = 'SET NULL' // changed first, then the column was deleted
+  assert.deepEqual(newDef('public', d, base).ForeignKeys.map((f) => f.Name), ['c_a'])
+  d.cols.push({ orig: '', name: 'pid', type: 'text', nullable: true, def: '', pk: false, extra: '' }) // another column of that name is not the one the key was on
+  assert.deepEqual(newDef('public', d, base).ForeignKeys.map((f) => f.Name), ['c_a'])
+  d.cols.pop()
+  d.fks[2].cols = 'pid'
+  assert.throws(() => newDef('public', d, base), /Foreign key c_a names a column that is not in the table/)
+  d.fks[2] = { ...base.fks[2], orig: '', name: 'new', cols: 'pid' }
+  assert.throws(() => newDef('public', d, base), /Foreign key new names a column/)
+  const plain = draftOf('c', [col('id'), col('pid')], [], [key('', 'pid')], ''), e = structuredClone(plain) // SQLite: a loaded key without a name
+  e.cols[1].gone = true
+  assert.deepEqual(newDef('', e, plain).ForeignKeys, [])
+})
+
+test('a draft is carried over to the table as it is now: what fits stays, what has no place is named', () => {
+  const col = (Name, o = {}) => ({ Name, Type: 'text', Nullable: true, Default: '', HasDef: false, PK: false, Extra: '', ...o })
+  const was = draftOf('t', [col('id', { PK: true }), col('a'), col('b'), col('c')], [{ Name: 'ia', Columns: ['a'] }], [{ Name: '', Columns: ['a'], RefTable: 'x', RefColumns: ['id'] }])
+  const now = draftOf('t', [col('id', { PK: true }), col('a', { Type: 'varchar' }), col('zz'), col('c', { Nullable: false })], [{ Name: 'ia', Columns: ['a'] }, { Name: 'iz', Columns: ['zz'] }], [{ Name: '', Columns: ['a'], RefTable: 'x', RefColumns: ['id'] }])
+  assert.deepEqual(changedMeanwhile(was, now), ['column a is another one', 'column zz is new', 'column c is another one', 'column b is gone', 'index iz is new'])
+  assert.deepEqual(changedMeanwhile(was, { ...was, cols: [...was.cols].reverse() }), ['its columns have another order'])
+
+  const mine = structuredClone(was)
+  mine.cols[1].name = 'a2'; mine.cols[2].type = 'int'; mine.cols[3].type = 'json'
+  mine.cols.splice(2, 0, { orig: '', name: 'new', type: 'text', nullable: true, def: '', pk: false, extra: '' })
+  mine.fks.push({ ...mine.fks[0], refTable: 'y' })
+  const r = carryOver(mine, was, now)
+  assert.deepEqual(r.d.cols.map((c) => [c.orig, c.name, c.type, c.nullable]), [['id', 'id', 'text', true], ['a', 'a2', 'varchar', true], ['', 'new', 'text', true], ['zz', 'zz', 'text', true], ['c', 'c', 'json', false]])
+  assert.deepEqual(r.left, ['column b']); assert.deepEqual(r.both, [])
+  assert.deepEqual(r.d.idx.map((x) => x.name), ['ia', 'iz'])
+  assert.deepEqual(r.d.fks.map((x) => x.refTable), ['x', 'y'])
+  assert.equal(changeCount(r.d, now) > 0, true)
+
+  // both changed the same thing; a column that is to go and is gone is no loss; an unnamed key taken out stays out; moved rows stay moved
+  const two = structuredClone(was)
+  two.cols[1].type = 'int'; two.cols[2].gone = true; two.fks = []
+  const q = carryOver(two, was, now)
+  assert.equal(q.d.cols[1].type, 'int'); assert.deepEqual(q.both, ['column a']); assert.deepEqual(q.left, []); assert.deepEqual(q.d.fks, [])
+  const three = structuredClone(was)
+  three.cols.push(three.cols.shift()) // id last
+  assert.deepEqual(carryOver(three, was, now).d.cols.map((c) => c.name), ['a', 'zz', 'c', 'id'])
+  // no change of its own: the table as it is now
+  assert.deepEqual(carryOver(was, was, now).d, now)
 })

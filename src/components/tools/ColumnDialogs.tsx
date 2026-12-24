@@ -50,17 +50,18 @@ export function ColumnDialog({ sid, obj, col, onPlan, onClose }: { sid: string; 
       onClose(); onPlan(p)
     } catch (e) { setErr(msg(e)); setBusy(false) }
   }
+  const typed = !!type.trim() || !col.Type // SQLite allows a column without a type
   const same = name === col.Name && type === col.Type && nullable === col.Nullable && def === (col.HasDef ? col.Default : '')
   return (
     <Dialog title={`Column ${col.Name}`} onClose={onClose}>
-      <form onSubmit={(e) => { e.preventDefault(); if (!same && name.trim() && type.trim()) go() }}>
+      <form onSubmit={(e) => { e.preventDefault(); if (!same && name.trim() && typed) go() }}>
         <div className={ROW}><label className={LABEL}>Name</label><input autoFocus className="flex-1 min-w-0" aria-label="Name" value={name} onChange={(e) => setName(e.target.value)} /></div>
         <div className={ROW}><label className={LABEL}>Type</label><input className="flex-1 min-w-0" aria-label="Type" value={type} onChange={(e) => setType(e.target.value)} /></div>
         <div className={ROW}><label className={LABEL}>Nullable</label><label className="flex items-center gap-2.5"><input type="checkbox" checked={nullable} onChange={(e) => setNullable(e.target.checked)} />Allows NULL</label></div>
         <div className={ROW}><label className={LABEL}>Default</label><input className="flex-1 min-w-0" aria-label="Default" placeholder="none; an SQL expression" value={def} onChange={(e) => setDef(e.target.value)} /></div>
         {(col.PK || col.Extra) && <div className={HINT}>{col.PK ? 'Primary key. ' : ''}{col.Extra ? `Extra: ${col.Extra}. ` : ''}These are not changed here.</div>}
         {err && <div role="alert" className="text-del whitespace-pre-wrap">{err}</div>}
-        <div className={ACTIONS}><button type="button" onClick={onClose}>Cancel</button><button className="btn-primary" type="submit" disabled={busy || same || !name.trim() || !type.trim()}>{busy ? 'Planning…' : 'Preview statement'}</button></div>
+        <div className={ACTIONS}><button type="button" onClick={onClose}>Cancel</button><button className="btn-primary" type="submit" disabled={busy || same || !name.trim() || !typed}>{busy ? 'Planning…' : 'Preview statement'}</button></div>
       </form>
     </Dialog>
   )
