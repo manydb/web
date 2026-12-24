@@ -51,6 +51,11 @@ import { sqlBidi } from './bidi'
 
 // parameter values are remembered per session, so running a statement again pre-fills the dialog
 const savedVars: Record<string, Record<string, string>> = {}
+// by connection and by the text of a statement: the parameter format and the values, by the names it has alone, it last ran with. Explain starts from them
+const savedRuns: Record<string, Record<string, { format: string; vals: Record<string, string> }>> = {}
+const rememberRun = (sid: string, asked: Params, vals: Record<string, string>, format: string) => {
+  for (const s of asked.statements ?? []) if (s.params.length) (savedRuns[sid] ??= {})[s.statement] = { format, vals: Object.fromEntries(s.params.map((n, i) => [format === 'question' ? String(i + 1) : n, vals[n] ?? ''])) }
+}
 
 type Pending = { body: Record<string, unknown>; gate: Gate; statements: string[]; label: string; error?: string; on?: Place } // on: where the tab's own connection is
 
@@ -366,7 +371,7 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, notify, sho
       run_current: () => run(false), run_all: () => run(true), cancel_query: cancel, explain: explainNow, pin_connection: () => (info.pinnable ? togglePin() : notify(`${info.driver} cannot pin a connection to a tab`)),
       toggle_results: () => setShowRes((v) => !v),
       wrap_lines: () => { setFlag('manydb-wrap', !wrap); setWrap(!wrap) },
-      cleanup_variables: () => { delete savedVars[sid]; notify('Forgot the remembered variables') },
+      cleanup_variables: () => { delete savedVars[sid]; delete savedRuns[sid]; notify('Forgot the remembered variables') },
       toggle_comment: () => view.current && toggleComment(view.current), block_comment: () => view.current && toggleBlockComment(view.current),
       upper_case: () => mapSel((t) => t.toUpperCase()), lower_case: () => mapSel((t) => t.toLowerCase()),
       capitalize: () => mapSel((t) => t.toLowerCase().replace(/(^|[^\p{L}\p{N}_])(\p{L})/gu, (_, a, b) => a + b.toUpperCase())),
@@ -476,9 +481,12 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, notify, sho
       v.dispatch({ changes: { from, to, insert: r.text } })
     } catch (e) { notify(e instanceof Error ? e.message : String(e)) }
   }
-  const explainNow = () => {
+  const lastRun = (asked?: Params) => savedRuns[sid]?.[asked?.statements?.[0]?.statement ?? '']
+  const explainNow = async () => {
     const v = view.current; if (!v) return
-    setExplain(scope(v, false))
+    const body = scope(v, false)
+    const last = savedRuns[sid] && lastRun(await paramsOf(body).catch(() => undefined)) // the server cuts the statement out of the text
+    setExplain(last ? { ...body, paramFormat: last.format } : body)
   }
   const findInEditor = () => { if (view.current) { view.current.focus(); openSearchPanel(view.current) } }
   const paramsOf = async (body: Record<string, unknown>, format?: string) => api<Params>('POST', '/params', { text: body.text, current: body.current, offset: body.offset, dialect: info.caps.Dialect, session: sid, tab: pinId, paramFormat: format })
@@ -989,10 +997,10 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, notify, sho
       {cur && <div role="tabpanel" id={`${uid}-panel`} aria-labelledby={`${uid}-tab-${active}`} className="contents" onFocusCapture={noteFocus}><Boundary name="The result" note={KEPT} of={`${active} ${cur.resultId} ${json} ${chart} ${msgView}`}>{resultsView()}</Boundary></div>}
       </>}
       <Boundary name="This dialog" note={KEPT} dialog onClose={() => { setVars(null); setExplain(null); setDlg(''); setPlan(null); setHmenu(null); setCmenu(null) }}>
-      {vars && <VariablesDialog sid={sid} asked={vars.asked} verb={vars.explain ? 'Explain' : 'Run'} init={savedVars[sid] ?? {}} format={vars.format ?? String(ed.ParamFormat || 'colon')} onClose={() => { if (vars.refused) notify(vars.refused); setVars(null) }}
+      {vars && <VariablesDialog sid={sid} asked={vars.asked} verb={vars.explain ? 'Explain' : 'Run'} init={vars.explain ? { ...savedVars[sid], ...lastRun(vars.asked)?.vals } : savedVars[sid] ?? {}} format={vars.format ?? String(ed.ParamFormat || 'colon')} onClose={() => { if (vars.refused) notify(vars.refused); setVars(null) }}
         onFormat={(f) => paramsOf(vars.body, f)}
-        onRun={(v, f) => { savedVars[sid] = { ...savedVars[sid], ...v }; const b = vars.body; setVars(null); const filled = { ...b, vars: v, paramFormat: f }; if (vars.explain) setExplain(filled); else send(filled) }} />}
-      {explain && <ExplainDialog sid={sid} body={explain} onParams={(e) => { setExplain(null); setVars({ asked: e.body, body: explain, explain: true, refused: e.body.refused ? e.message : undefined }) }} onSql={onSql} notify={notify} onClose={() => setExplain(null)} />}
+        onRun={(v, f, asked) => { savedVars[sid] = { ...savedVars[sid], ...v }; rememberRun(sid, asked, v, f); const b = vars.body; setVars(null); const filled = { ...b, vars: v, paramFormat: f }; if (vars.explain) setExplain(filled); else send(filled) }} />}
+      {explain && <ExplainDialog sid={sid} body={explain} onParams={(e) => { setExplain(null); setVars({ asked: e.body, body: explain, format: explain.paramFormat as string | undefined, explain: true, refused: e.body.refused ? e.message : undefined }) }} onSql={onSql} notify={notify} onClose={() => setExplain(null)} />}
       {dlg === 'export' && cur && <ExportDialog sid={sid} dialect={info.caps.Dialect} notify={notify} onClose={() => setDlg('')} source={{ mode: 'query', text: cur.stmt, columns: [], limit, resultId: cur.resultId, loaded: cur.cells.length, cut: cur.truncated }} />}
       {dlg === 'setvalue' && cur?.table && live.length > 0 && <SetValueDialog sid={sid} schema={cur.table.schema} col={cur.columns[Math.min(colRef.current, ids.length - 1)].name} dialect={info.caps.Dialect} onClose={() => setDlg('')} onPick={(v) => { const c = cur.columns[Math.min(colRef.current, ids.length - 1)].name; setDlg(''); change((p) => live.reduce((q, r) => setEdit(q, r.key, c, v), p)) }} />}
       {plan && <PlanDialog sid={sid} plan={plan} onClose={() => setPlan(null)} onApplied={applied} onFailed={failed} />}
