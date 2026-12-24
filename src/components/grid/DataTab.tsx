@@ -36,6 +36,7 @@ import { BulkUpdateDialog } from '../tools/BulkUpdateDialog'
 import { ColumnDialog, planMoveColumn } from '../tools/ColumnDialogs'
 import { copiedColumn, copyText, formatRows, plainText, readClip, withoutHeader, type CopyFormat } from '../../utils/copy'
 import { cellsAs, columnText, rectOf, rectSize } from '../../utils/selection'
+import { copiedGeom, geomText, rowGeom } from '../../utils/geom'
 import { cutAmong, cutStart, isCut } from '../../utils/cutcell'
 import { columnDef, columnTip, listOf, menuItems } from '../../utils/contextmenu'
 import { systemCaps, systemNote, systemTables } from '../../utils/system'
@@ -365,8 +366,8 @@ export function DataTab({ sid, info: session, meta, obj, notify, active, initFil
 
   const rows: GridRow[] = useMemo(() => {
     if (!res) return []
-    const server = res.cells.map((cells, i): GridRow => ({ key: keyed.keys[i], cells, state: deletes.has(keyed.keys[i]) ? 'deleted' : 'clean' }))
-    return withNew(server, inserts, (n) => ({ key: 'n' + n.id, cells: res.columns.map(() => ''), state: 'new' }))
+    const server = res.cells.map((cells, i): GridRow => ({ key: keyed.keys[i], cells, state: deletes.has(keyed.keys[i]) ? 'deleted' : 'clean', geom: res.shown?.[i] }))
+    return withNew(server, inserts, (n) => ({ key: 'n' + n.id, cells: res.columns.map(() => ''), state: 'new', geom: res.shown && n.from ? copiedGeom(res.columns, n.vals, { cells: res.cells[rowIdx(n.from)] ?? [], geom: res.shown[rowIdx(n.from)] }) : undefined }))
   }, [res, keyed, deletes, inserts])
   const editedAll: Edits = useMemo(() => {
     const m: Edits = { ...edits }
@@ -418,6 +419,7 @@ export function DataTab({ sid, info: session, meta, obj, notify, active, initFil
 
   // every pending change as a diff line, so nothing is sent unseen
   type Mark = { id: string; kind: 'update' | 'delete' | 'insert'; where: string; col?: string; from?: string | null; to?: string | null; detail?: string; revert: () => void }
+  const spatial = cfg<boolean>(meta, 'table', 'decodeSpatial', true) !== false // geometries show as text
   const marks: Mark[] = useMemo(() => {
     if (!res) return []
     const pkIdx = res.columns.map((c, i) => (c.pk ? i : -1)).filter((i) => i >= 0)
@@ -434,7 +436,7 @@ export function DataTab({ sid, info: session, meta, obj, notify, active, initFil
       for (const [col, v] of Object.entries(set)) {
         const ci = res.columns.findIndex((c) => c.name === col)
         out.push({
-          id: `u${key}.${col}`, kind: 'update', where: at(key), col, from: cells[ci] ?? null, to: show(v, null),
+          id: `u${key}.${col}`, kind: 'update', where: at(key), col, from: (spatial && res.shown?.[rowIdx(key)]?.[ci]) || (cells[ci] ?? null), to: show(v, null),
           revert: () => setEdits((e) => { const { [col]: _gone, ...rest } = e[key]; const n = { ...e }; if (Object.keys(rest).length) n[key] = rest; else delete n[key]; return n }),
         })
       }
@@ -444,7 +446,7 @@ export function DataTab({ sid, info: session, meta, obj, notify, active, initFil
       out.push({ id: 'n' + n.id, kind: 'insert', where: 'new row', detail: vals.length ? vals.join(', ') : 'column defaults', revert: () => setInserts((l) => l.filter((x) => x.id !== n.id)) })
     }
     return out
-  }, [res, keyed, edits, deletes, inserts])
+  }, [res, keyed, edits, deletes, inserts, spatial])
 
   const onEdit = (key: string, col: string, v: Val) => {
     if (key[0] !== 'n' && !keyedNow.current.byKey.has(key)) return notify('Not changed: that row is not on the page any more') // it was read again meanwhile
@@ -836,7 +838,7 @@ export function DataTab({ sid, info: session, meta, obj, notify, active, initFil
                 <p className="mt-3 mb-0 flex gap-2">{hasActive ? <button onClick={() => change<FilterSet>(setFilters)({ Filters: [], Or: false })}>Clear the filters</button> : res.editable ? <button className="btn-primary" onClick={() => addRow()}>Add a row</button> : null}</p>
               </div>}
               selected={selected} onSelect={setSelected} marked={marked} onMark={res.editable && !stale ? mark : undefined} onSpace={() => setDetail(!detail)} onHeaderMenu={(col, x, y) => setHmenu({ col, x, y })}
-              zebra={!!cfg(meta, 'table', 'alternatingRows', false)} spatial={cfg<boolean>(meta, 'table', 'decodeSpatial', true) !== false} colTips={colTips} onCellMenu={(x, y) => setCmenu({ x, y })} onAddRow={() => res.editable && !stale && addRow(null)} onAddColumn={addColumn}
+              zebra={!!cfg(meta, 'table', 'alternatingRows', false)} spatial={spatial} colTips={colTips} onCellMenu={(x, y) => setCmenu({ x, y })} onAddRow={() => res.editable && !stale && addRow(null)} onAddColumn={addColumn}
               widths={pxWidths} onResize={onResize} focusCell={focusCell} onCursor={(col, r) => setCursor((c) => (c.col === col && JSON.stringify(c.range) === JSON.stringify(r) ? c : { col, range: r }))} onFind={gridFind} /> : <div className="flex-1" />}
             </Boundary>
             {marks.length > 0 && (
@@ -895,7 +897,7 @@ export function DataTab({ sid, info: session, meta, obj, notify, active, initFil
             </div></div>
           </div>
           <Boundary name="Row details" dialog onClose={() => setDetail(false)}>
-          {detail && res && <RowDetail columns={res.columns} cells={selRow?.cells ?? []} edited={selRow ? editedAll[selRow.key] : undefined} rows={selRows.length} editable={!!res.editable && !stale && !!selRow && selRow.state !== 'deleted'}
+          {detail && res && <RowDetail columns={res.columns} cells={selRow?.cells ?? []} geom={spatial ? rowGeom(selRow, (i) => show(editedAll[selRow!.key]?.[res.columns[i].name], selRow!.cells[i])) : undefined} edited={selRow ? editedAll[selRow.key] : undefined} rows={selRows.length} editable={!!res.editable && !stale && !!selRow && selRow.state !== 'deleted'}
             cursorCol={cc()} fieldQ={fieldQ} onFieldQ={setFieldQ} best={best} pretty={!!meta.config.table.AutoPrettyJSON} row={selRow ? selRow.key : null} onLost={(c) => notify(notKept(c))}
             onSet={(col, v) => selRows.forEach((r) => onEdit(r.key, col, v))} onOpen={(col) => selRow && openAt({ row: selRow.key, col, readOnly: !res.editable || selRow.state === 'deleted' })} onClose={() => setDetail(false)} />}
           </Boundary>
@@ -906,7 +908,7 @@ export function DataTab({ sid, info: session, meta, obj, notify, active, initFil
         const r = rows.find((x) => x.key === cell.row); const ci = res.columns.findIndex((c) => c.name === cell.col)
         const value = r && ci >= 0 ? show(editedAll[r.key]?.[cell.col], cell.whole ?? r.cells[ci]) : null
         return r && ci >= 0 ? <CellEditor key={`${cell.row}:${cell.col}:${!!cell.waiting}`} col={cell.col} readOnly={cell.readOnly || cell.waiting || isCut(value)} note={cell.waiting ? 'The rows are being read again. The cell can be edited when they are there.' : undefined} value={value}
-          imagePreview={cfg<boolean>(meta, 'table', 'imagePreview', true) !== false} decodeSpatial={cfg<boolean>(meta, 'table', 'decodeSpatial', true) !== false}
+          imagePreview={cfg<boolean>(meta, 'table', 'imagePreview', true) !== false} geom={spatial ? geomText(r, ci, value) : undefined}
           onDone={(v, move) => { opening.current++; setCell(null); if (v !== undefined) onEdit(cell.row, cell.col, v); if (move) nextCell(cell, move) }} /> : null
       })()}
       </Boundary>
