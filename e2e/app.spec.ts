@@ -893,6 +893,35 @@ test.describe('editing', () => {
     await expect(grid.getByRole('gridcell', { name: 'Carried', exact: true })).toBeVisible()
   })
 
+  test('a change of a row that someone else has changed is refused, and offers the new values', async ({ page }) => {
+    await connect(page, 'shop')
+    await item(page, 'customers').click()
+    const grid = page.getByRole('grid', { name: 'Table data' }).locator('visible=true'), staged = page.getByRole('region', { name: 'Staged changes' })
+    const edit = async (cell: string, to: string) => {
+      await grid.getByRole('gridcell', { name: cell, exact: true }).first().dblclick()
+      await page.getByRole('textbox', { name: 'Value of email' }).fill(to)
+      await page.getByRole('button', { name: 'Save', exact: true }).click()
+    }
+    await edit('ann@x.io', 'mine-1'); await edit('cy@x.io', 'mine-3')
+    // someone else writes to the row of Cy, the second change; a server with [table] check_changed answers so
+    const message = 'email of customers id=3 was changed by someone else after the row was loaded'
+    await page.route('**/apply', (r) => r.fulfill({ status: 400, json: { error: `statement 2: ${message}`, partial: false, stale: { change: 2, columns: ['email'], message } } }))
+    await page.route('**/rows', async (r) => { const a = await r.fetch(), b = await a.json(); await r.fulfill({ response: a, json: { ...b, cells: b.cells.map((c: string[]) => c.map((v) => (v === 'cy@x.io' ? 'theirs' : v))) } }) })
+    const offer = page.getByRole('dialog', { name: 'Nothing was saved' })
+    await staged.getByRole('button', { name: 'Send changes' }).click()
+    await expect(offer).toContainText(message)
+    await offer.getByRole('button', { name: 'Cancel' }).click()
+    await expect(staged).toContainText('mine-1'); await expect(staged).toContainText('mine-3')
+    await staged.getByRole('button', { name: 'Send changes' }).click()
+    await offer.getByRole('button', { name: 'Reload, keep my changes' }).click()
+    await expect(page.getByText('Reloaded: email of id=3 is theirs now (it was cy@x.io), yours is mine-3')).toBeVisible()
+    await expect(grid.getByRole('gridcell', { name: 'mine-3', exact: true })).toBeVisible()
+    await staged.getByRole('button', { name: 'Send changes' }).click()
+    await offer.getByRole('button', { name: 'Drop my change of this row' }).click()
+    await expect(grid.getByRole('gridcell', { name: 'theirs', exact: true })).toBeVisible()
+    await expect(staged).toContainText('mine-1'); await expect(staged).not.toContainText('mine-3')
+  })
+
   test('what the driver says about a page of a table is shown', async ({ page }) => {
     await connect(page, 'shop')
     const note = '2 of the documents have a longer text in city than its index keeps'

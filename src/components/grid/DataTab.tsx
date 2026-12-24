@@ -3,7 +3,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { liveSort, sortBack, tableStateBody } from '../../utils/tablestate'
 import { saver } from '../../utils/draft'
 import { api, ApiError, beacon, clip, qs, recentKey, sameRef, type Column, type Filter, type FilterSet, type Meta, type ObjRef, type Plan, type ResultData, type SessionInfo, type Sort, type Val } from '../../utils/api'
-import { PlanDialog, confirm } from '../shell/Dialogs'
+import { PlanDialog, choose, confirm } from '../shell/Dialogs'
 import { SendTab, WAITING, isSending, useSend } from '../../hooks/useSend'
 import { WRITTEN, isWritten, written, type Written } from '../../utils/written'
 import { Select } from '../shell/Select'
@@ -27,7 +27,7 @@ import { ImportDialog } from '../tools/ImportDialog'
 import { PageDialog } from './PageDialog'
 import { pageBefore } from '../../utils/paging'
 import { SetValueDialog } from './SetValueDialog'
-import { DROP_ROW_EDITS, addUnder, discardQuestion, droppedEdits, dupVals, elements, emptyPend, goneColumns, inPlace, insertsBody, leftOver, lostSources, moveSources, pendCount, rowAbove, rowsAway, rowsText, sameElement, savedPart, selectedRows, storedRow, takeStep, toggleMarks, wholeRows, withNew, withoutColumns, type Insert, type Pend, type Step } from '../../utils/pending'
+import { DROP_ROW_EDITS, addUnder, discardQuestion, droppedEdits, dupVals, elements, emptyPend, goneColumns, inPlace, insertsBody, leftOver, lostSources, moveSources, newerValues, pendCount, rowAbove, rowsAway, rowsText, sameElement, savedPart, selectedRows, storedRow, takeStep, toggleMarks, wholeRows, withNew, withoutColumns, type Insert, type Pend, type Step } from '../../utils/pending'
 import { SortDialog } from './SortDialog'
 import { TabMenu } from '../shell/TabMenu'
 import { Tree } from './Tree'
@@ -42,7 +42,7 @@ import { columnDef, columnTip, listOf, menuItems } from '../../utils/contextmenu
 import { systemCaps, systemNote, systemTables } from '../../utils/system'
 import { cfg } from '../../utils/config'
 import { carriedOf, letGo, type Carried } from '../../utils/carry'
-import { cancelled, downHint, mayHaveSaved, READ_AGAIN, readAgain, savedOf, saveFailed, structureNote } from '../../utils/failure'
+import { cancelled, downHint, mayHaveSaved, READ_AGAIN, readAgain, savedOf, saveFailed, staleOf, structureNote } from '../../utils/failure'
 import { ItemMenu } from './ItemMenu'
 import { Icon } from '../shell/Icon'
 import { Splitter } from '../shell/Splitter'
@@ -524,8 +524,27 @@ export function DataTab({ sid, info: session, meta, obj, notify, active, initFil
   })
   const makePlan = async (): Promise<Plan | null> => {
     sent.current = inPlace(now, rows)
-    try { return await api<Plan>('POST', `${base}/plan`, body(sent.current)) } catch (e) { if (readAgain(e)) { setNonce((n) => n + 1); notify(READ_AGAIN) } else notify(e instanceof Error ? e.message : String(e)); return null }
+    try { return await api<Plan>('POST', `${base}/plan`, body(sent.current)) } catch (e) { if (readAgain(e)) { setNonce((n) => n + 1); notify(READ_AGAIN) } else if (staleOf(e)) void offer(e); else notify(e instanceof Error ? e.message : String(e)); return null }
   }
+  // offer: someone else changed a row since it was loaded, so the change was refused. The rows can be read again under the staged changes, or
+  // without the refused one.
+  const cellsNow = useRef(new Map<string, (string | null)[]>()); cellsNow.current = new Map(res ? keyed.keys.map((k, i) => [k, res.cells[i]]) : [])
+  const before = useRef<Map<string, (string | null)[]> | null>(null) // the rows as they were when they were asked for again: what is new is told then
+  const offer = async (e: unknown) => {
+    const st = staleOf(e)!, was = cellsNow.current, part = savedPart(sent.current, [st.change - 1])
+    const mine = Object.keys(part.edits).length ? 'change' : part.deletes.size ? 'delete' : ''
+    const does = await choose(savedOf(e).length ? 'A part of the changes was saved' : 'Nothing was saved', `${st.message}.\n\nReload the rows to compare: your changes stay marked on top of the new values.`, 'Reload, keep my changes', mine && `Drop my ${mine} of this row`)
+    if (!does) return
+    if (does === 'alt') clearPending(leftOver(part, nowRef.current).p)
+    before.current = was
+    setNonce((n) => n + 1)
+  }
+  useEffect(() => {
+    const was = before.current
+    if (!was || !res || stale) return
+    before.current = null
+    notify(newerValues(nowRef.current, res.columns, (k) => was.get(k), (k) => cellsNow.current.get(k)) || (pending ? 'Reloaded. Your changes are still to be sent' : 'Reloaded'))
+  }, [res, stale]) // eslint-disable-line react-hooks/exhaustive-deps
   // only the grid's own commit sends the staged edits; before a plan from a tool (bulk update, column edit, move column) they are asked about
   const tell = () => written({ sid, tables: [obj], from: own })
   const applied = (own: boolean) => {
@@ -555,6 +574,7 @@ export function DataTab({ sid, info: session, meta, obj, notify, active, initFil
     if (own && savedOf(e).length) { const { p } = leftOver(savedPart(sent.current, savedOf(e)), nowRef.current); clearPending(p) }
     if (mayHaveSaved(e)) { setNonce((n) => n + 1); tell() }
     if (!own && view === 'structure' && mayHaveSaved(e)) { cols.refetch(); setStructNote(structureNote(e)) }
+    if (own && staleOf(e)) { setPlan(null); return void offer(e) }
     if (stmts) notify(saveFailed(e, stmts))
   }
 

@@ -206,6 +206,25 @@ export function droppedEdits(rows: number, columns: string[]): string {
   return what.length ? `The table was reloaded: ${what.join('; ')}` : ''
 }
 
+// newerValues says which staged changes stand on another value now than they were made on, after their rows were read again ('' = none); the
+// words are the terminal's (newerValues in internal/ui). was and now give the cells of a row by its key, before and after.
+export function newerValues(p: Pend, columns: Col[], was: (key: string) => (string | null)[] | undefined, now: (key: string) => (string | null)[] | undefined): string {
+  const short = (v: string | null) => { const s = v === null ? 'NULL' : v.replace(/\s+/g, ' '), r = [...s]; return r.length > 40 ? r.slice(0, 39).join('') + '…' : s }
+  const text = (v: Val) => (v === null || typeof v !== 'object' ? short(v === null ? null : String(v)) : '$expr' in v ? short(String(v.$expr)) : v.$ === 'null' ? 'NULL' : v.$ === 'default' ? 'DEFAULT' : '')
+  const out: string[] = []
+  for (const k of new Set([...p.deletes, ...Object.keys(p.edits)])) {
+    const a = was(k), b = now(k), gone = p.deletes.has(k)
+    if (!a || !b) continue
+    columns.forEach((c, i) => {
+      const x = a[i] ?? null, y = b[i] ?? null
+      if ((!gone && !(c.name in p.edits[k])) || x === y || y?.includes(MASKED)) return
+      const key = columns.flatMap((d, j) => (d.pk ? [`${d.name}=${short(b[j] ?? null)}`] : [])).join(', ')
+      out.push(`${c.name} of ${key} is ${short(y)} now (it was ${short(x)})${gone ? ', and the row is still marked to be deleted' : `, yours is ${text(p.edits[k][c.name])}`}`)
+    })
+  }
+  return out.length ? `Reloaded: ${out[0]}${out.length > 1 ? ` (and ${out.length - 1} more)` : ''}` : ''
+}
+
 // deleteOrder is the order planBody sends the deletes in
 export const deleteOrder = (p: Pend) => [...p.deletes].sort((a, b) => rowNo(a) - rowNo(b))
 
