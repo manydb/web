@@ -21,7 +21,7 @@ const PG_LIMITS = [['CONNECTION_LIMIT', 'Connection limit']] as const // -1 = no
 const MY_LIMITS = [['MAX_QUERIES_PER_HOUR', 'Queries per hour'], ['MAX_UPDATES_PER_HOUR', 'Updates per hour'], ['MAX_CONNECTIONS_PER_HOUR', 'Connections per hour'], ['MAX_USER_CONNECTIONS', 'Simultaneous connections']] as const
 
 export function UsersDialog({ sid, info, onPlan, onClose }: { sid: string; info: SessionInfo; onPlan: (p: Plan) => void; onClose: () => void }) {
-  const q = useQuery({ queryKey: ['users', sid], queryFn: () => api<{ supported: boolean; users: DbUser[] }>('GET', `/sessions/${sid}/users`), gcTime: 0 })
+  const q = useQuery({ queryKey: ['users', sid], queryFn: ({ signal }) => api<{ supported: boolean; users: DbUser[] }>('GET', `/sessions/${sid}/users`, undefined, signal), gcTime: 0 })
   const [form, setForm] = useState<Form | null>(null)
   const [name, setName] = useState('')
   const [host, setHost] = useState('%')
@@ -86,11 +86,12 @@ export function UsersDialog({ sid, info, onPlan, onClose }: { sid: string; info:
           <div className={`${FRAME} max-h-[36vh]`}>
             <table className={`${TABLE} ${CARDS}`}>
               <thead><tr>{['User', pg ? 'Attributes' : 'Global privileges', 'Grants', ''].map((h) => <th key={h} className={TH}>{h}</th>)}</tr></thead>
+              {/* long names wrap: the buttons at the end of the row stay inside the dialog */}
               <tbody>{q.data.users.map((u) => (
                 <tr key={u.Name + '@' + u.Host} className={CARD}>
-                  <td className={`${TD} whitespace-nowrap`}>{u.Name}{u.Host && <span className="text-ink-2">@{u.Host}</span>}</td>
-                  <td className={`${TD} max-[760px]:empty:!hidden`}>{(u.Attrs ?? []).join(', ')}</td>
-                  <td className={`${TD} max-[760px]:empty:!hidden`}>{(u.Grants ?? []).map((g, k) => <div key={g.Object + k}>{g.Object}: <span className="text-ink-2">{g.Columns?.length ? g.Privs.map((x) => `${x} (${g.Columns!.join(', ')})`).join(', ') : g.Privs.join(', ')}</span></div>)}</td>
+                  <td className={`${TD} wrap-anywhere min-w-[16ch]`}>{u.Name}{u.Host && <span className="text-ink-2">@{u.Host}</span>}</td>
+                  <td className={`${TD} max-[760px]:empty:!hidden wrap-anywhere min-w-[12ch]`}>{(u.Attrs ?? []).join(', ')}</td>
+                  <td className={`${TD} max-[760px]:empty:!hidden wrap-anywhere min-w-[16ch]`}>{(u.Grants ?? []).map((g, k) => <div key={g.Object + k}>{g.Object}: <span className="text-ink-2">{g.Columns?.length ? g.Privs.map((x) => `${x} (${g.Columns!.join(', ')})`).join(', ') : g.Privs.join(', ')}</span></div>)}</td>
                   <td className={`${TD} py-0.5 whitespace-nowrap font-sans max-[760px]:whitespace-normal max-[760px]:!pl-0`}>
                     <button className="btn-ghost" aria-label={`Password: ${nameOf(u)}`} onClick={() => open({ kind: 'password', user: u })}>Password</button>
                     <button className="btn-ghost" aria-label={`${pg ? 'Attributes' : 'Privileges'}: ${nameOf(u)}`} onClick={() => open({ kind: 'attrs', user: u })}>{pg ? 'Attributes' : 'Privileges'}</button>

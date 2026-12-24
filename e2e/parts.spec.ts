@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { expect, test, type Page } from '@playwright/test'
 
 // The parts of the app that are loaded when they are first needed (src/components/parts.tsx).
@@ -15,11 +16,14 @@ function scripts(page: Page) {
   page.on('request', (r) => { const m = /\/assets\/(.+)-[\w-]{8}\.js$/.exec(new URL(r.url()).pathname); if (m) names.push(m[1]) })
   return names
 }
+// later are the parts that parts.tsx loads when they are first needed. The build gives files of their own to other modules as well, as it sees
+// fit (QueryTab, ImportDialog): the workspace imports those directly and always loads them, so they are none of these.
+const later = [...readFileSync(new URL('../src/components/parts.tsx', import.meta.url), 'utf8').matchAll(/import\('[^']*\/(\w+)'\)/g)].map((m) => m[1]).filter((n) => n !== 'Workspace')
 const file = (part: string) => new RegExp(`/assets/${part}-[\\w-]{8}\\.js$`)
 
 async function connect(page: Page) {
   await page.goto('/')
-  await page.getByRole('button', { name: 'Connect', exact: true }).nth(3).click() // shop, the last by name
+  await page.getByRole('button', { name: /^Connect to / }).nth(3).click() // shop, the last by name
   await expect(page.getByRole('treeitem', { name: 'customers', exact: true }).last()).toBeVisible()
 }
 const anything = async (page: Page, label: string) => {
@@ -39,7 +43,8 @@ test('the connections page and a query tab load without the parts they do not us
   await expect(page.getByText('4 connections')).toBeVisible()
   await page.waitForLoadState('networkidle')
   expect(asked[0]).toBe('index') // the workspace and the editor follow once the list is there (start.spec.ts), nothing else does
-  expect(asked.filter((n) => /Tab$|Dialog$|^(Chart|vimkeys|SqlViewer|LongText)$/.test(n) && n !== 'ImportDialog')).toEqual([]) // ImportDialog: the workspace imports it directly
+  expect(later.length).toBeGreaterThan(15)
+  expect(asked.filter((n) => [...later, 'vimkeys'].includes(n))).toEqual([])
 
   await connect(page)
   await newQuery(page)
@@ -109,6 +114,7 @@ test('a new chat opened from Open anything keeps what is typed into it at once',
 })
 
 test('the dialogs that load later open, take the focus and close with Escape', async ({ page }) => {
+  await page.route(/\/api\/sessions(\/[^/?]+)?$/, async (r) => { const a = await r.fetch(); if (r.request().method() === 'DELETE' || !a.ok()) return r.fulfill({ response: a }); const s = await a.json(); delete s.refused; await r.fulfill({ response: a, json: s }) }) // SQLite has no process list and no backup tool: that it has is played
   await connect(page)
   for (const [entry, title] of [['Schema diff', 'Schema diff'], ['Data diff', 'Data diff'], ['MCP activity', 'MCP activity'], ['Scheduled queries', 'Scheduled queries'], ['Audit log', /^Audit log/], ['Shared folders: pull and push', 'Shared folders'],
     ['settings', 'Settings'], ['run a plugin', 'Plugins'], ['process list', 'Process list'], ['backup database', 'Back up database'], ['restore database', 'Restore database']] as const) {
@@ -141,6 +147,11 @@ test('the connections page opens its settings and key bindings, and a file in th
   await (await chooser).setFiles({ name: 'later.sql', mimeType: 'text/plain', buffer: Buffer.from('select 42 as later') })
   await expect(page).toHaveURL('/sql')
   await expect(page.locator('.cm-content')).toContainText('select 42 as later')
+  const second = page.waitForEvent('filechooser')
+  await page.getByRole('button', { name: 'Open file…' }).click()
+  await (await second).setFiles({ name: 'latin1.sql', mimeType: 'text/plain', buffer: Buffer.from("select 'café'", 'latin1') }) // its letters would be replaced
+  await expect(page.getByRole('alert')).toContainText('latin1.sql is not UTF-8 text')
+  await expect(page.getByRole('tab')).toHaveCount(1)
 })
 
 test('Vim keys load when they are switched on, and no key typed before they are there lands in the text', async ({ page }) => {
@@ -218,7 +229,7 @@ test('a part that does not load says so, and loads when it is tried again', asyn
 test('a workspace whose code does not load says so', async ({ page }) => {
   await page.route(file('Workspace'), (r) => r.abort())
   await page.goto('/')
-  await page.getByRole('button', { name: 'Connect', exact: true }).nth(3).click()
+  await page.getByRole('button', { name: /^Connect to / }).nth(3).click()
   await expect(page.getByRole('alert').filter({ hasText: 'The workspace could not be loaded.' })).toBeVisible()
   await page.unroute(file('Workspace'))
   await page.getByRole('button', { name: 'Try again' }).click()
@@ -242,4 +253,29 @@ test('a quick load shows no loading state, a slow one does', async ({ page }) =>
   await expect(page.getByRole('status').filter({ hasText: 'Loading…' })).toBeVisible()
   go()
   await expect(page.getByRole('status').filter({ hasText: 'Loading…' })).toHaveCount(0)
+})
+
+test('the help of the query builder lists only what the builder does', async ({ page }) => {
+  await connect(page)
+  await page.getByRole('button', { name: 'New query', exact: true }).first().click()
+  await page.locator('.cm-content:visible').last().click()
+  const help = page.getByRole('dialog', { name: 'Key bindings' })
+  await page.keyboard.press('Control+d'); await page.keyboard.press('?')
+  await expect(help.getByText('toggle line comment')).toBeVisible() // the editor of a query has it
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Control+d'); await page.keyboard.press('Shift+Q')
+  await page.locator('[data-offers]').click({ position: { x: 5, y: 5 } })
+  await page.keyboard.press('Control+d'); await page.keyboard.press('?')
+  await expect(help.getByText('run all statements')).toBeVisible()
+  await expect(help.getByText('set row limit')).toBeVisible()
+  await expect(help.getByText('toggle line comment')).toHaveCount(0)
+})
+
+test('what the engine has no use for is answered with a sentence, not with a form', async ({ page }) => { // menus.Refused: SQLite here
+  await connect(page)
+  for (const [entry, says] of [['process list', 'the process list is not supported by sqlite'], ['user management', 'user management is not supported by sqlite'], ['backup database', 'backup is not supported for sqlite'], ['restore database', 'backup is not supported for sqlite']]) {
+    await anything(page, entry)
+    await expect(page.getByText(says).first(), entry).toBeVisible()
+    await expect(page.getByRole('dialog'), entry).toHaveCount(0)
+  }
 })

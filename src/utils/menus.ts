@@ -22,10 +22,6 @@ export function holds(it: MenuItem, env: MenuEnv): boolean {
 export const kindCaps = (caps: { NoDropKinds?: string[] | null }, kind: string): Record<string, unknown> =>
   ({ ...caps, NoDropKind: !!caps.NoDropKinds?.includes(kind), NoRows: kind === 'package' || kind === 'trigger' || kind === 'type' })
 
-// noSchemas is what the New schema key answers where none can be made; NoSchemaDDL: db.SchemaIsUser, in the terminal's words
-export const noSchemas = (caps: { Schemas?: boolean; NoSchemaDDL?: boolean }, driver: string) =>
-  caps.NoSchemaDDL ? 'an Oracle schema is a user: use CREATE USER / DROP USER in the SQL editor' : caps.Schemas ? 'A schema is a database here: use New database' : `${driver} has no schemas`
-
 export const filterMenu = (list: MenuItem[] | undefined, env: MenuEnv): MenuItem[] => (list ?? []).filter((it) => holds(it, env))
 
 // A menu entry the web cannot do is shown disabled with the list's reason (ui "tui"); one only the web does (ui "web") is shown as it is.

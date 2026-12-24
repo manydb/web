@@ -29,7 +29,7 @@ export function FkDialog({ sid, from, col, to, onPlan, onClose }: { sid: string;
     if (!defQ.data) return
     setBusy(true); setErr('')
     try {
-      const schema = from.ref.Schema, base = newDef(schema, defQ.data)
+      const schema = from.ref.Schema, base = newDef(schema, defQ.data, defQ.data)
       const nd = withForeignKey(base, { Name: name.trim(), Columns: pairs.map((p) => p[0]), RefSchema: to.ref.Schema, RefTable: to.ref.Name, RefColumns: pairs.map((p) => p[1]), OnUpdate: onUpdate, OnDelete: onDelete })
       const p = await api<Plan>('POST', `/sessions/${sid}/structure/plan`, { old: base, new: nd })
       if (!p.statements?.length) throw new Error('No structure changes')

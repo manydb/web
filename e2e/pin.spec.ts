@@ -19,7 +19,7 @@ async function run(page: Page, sql: string) {
 test('a COMMIT in one browser tab does not commit the transaction of another', async ({ context }) => {
   const a = await context.newPage(), b = await context.newPage()
   await a.goto('/')
-  await a.getByRole('button', { name: 'Connect', exact: true }).nth(3).click()
+  await a.getByRole('button', { name: /^Connect to / }).nth(3).click()
   await expect(a.getByRole('treeitem', { name: 'customers', exact: true }).last()).toBeVisible()
   await b.goto(a.url()) // the same workspace
   await expect(b.getByRole('treeitem', { name: 'customers', exact: true }).last()).toBeVisible()

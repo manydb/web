@@ -1,7 +1,7 @@
 // Search in database: find values across tables.
 import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { api, qs, watchJob, type DbObject, type FilterSet, type Job, type ObjRef, type SessionInfo } from '../../utils/api'
+import { api, qs, startJob, watchJob, type DbObject, type FilterSet, type Job, type ObjRef, type SessionInfo } from '../../utils/api'
 import { useCutList } from '../../hooks/useCutList'
 import { FRAME, LABEL, PICKS } from './form'
 import { Dialog } from '../shell/Dialogs'
@@ -26,12 +26,13 @@ export function SearchDialog({ sid, info, onClose, onOpen }: { sid: string; info
   useEffect(() => () => abort.current?.abort(), [])
   const run = async () => {
     setErr(''); setJob(null); setPaused(false)
+    abort.current?.abort() // a second Enter before the first answer: that search is not looked at any more
+    const ac = abort.current = new AbortController()
     try {
-      const r = await api<{ job: string; total: number }>('POST', `${base}/search`, { Value: value, Op: op, Schema: info.schema, Tables: some ? picked : [] })
+      const r = await startJob<{ job: string; total: number }>(sid, 'search', { Value: value, Op: op, Schema: info.schema, Tables: some ? picked : [] }, ac.signal)
       setId(r.job); setJob({ done: false, error: '', rows: 0, batches: 0, total: r.total, checked: 0, hits: [], lines: [] })
-      const ac = abort.current = new AbortController()
       watchJob(sid, r.job, setJob, ac.signal).catch((e) => { if (!ac.signal.aborted) setErr(msg(e)) })
-    } catch (e) { setErr(msg(e)) }
+    } catch (e) { if (!ac.signal.aborted) setErr(msg(e)) }
   }
   const stop = () => { api('DELETE', `${base}/jobs/${id}`).catch(() => {}) }
   const [paused, setPaused] = useState(false)

@@ -15,12 +15,19 @@ export function pickFile(accept = '.sql,text/plain'): Promise<File | null> {
 const LOCAL = 'manydb-recent-files'
 export const localRecent = (): string[] => { try { return JSON.parse(localStorage.getItem(LOCAL) || '[]') } catch { return [] } }
 
+// sqlText reads a .sql file. One that is not UTF-8 is an error, as in the terminal: every other letter in it would be replaced, on the screen and in what is run.
+export async function sqlText(f: File): Promise<string> {
+  const b = await f.arrayBuffer()
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(b) } catch { throw new Error(`${f.name} is not UTF-8 text: convert it to UTF-8 to open it`) }
+}
+
 // openSqlFile asks for a .sql file.
 export async function openSqlFile(): Promise<{ name: string; text: string } | null> {
   const f = await pickFile()
   if (!f) return null
+  const text = await sqlText(f)
   try { localStorage.setItem(LOCAL, JSON.stringify([f.name, ...localRecent().filter((n) => n !== f.name)].slice(0, 10))) } catch { /* private mode */ }
-  return { name: f.name, text: await f.text() }
+  return { name: f.name, text }
 }
 
 // openRecentFile reopens an entry of the recent list: the server reads a path the terminal UI stored; a bare name (all a browser knows) means asking for the file again.

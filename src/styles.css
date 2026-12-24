@@ -177,10 +177,14 @@
 @utility seg { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border-radius: 8px; background: color-mix(in srgb, var(--ink) 8%, transparent); & > button { background: transparent; padding: 1px 8px; color: var(--ink-2); } & > button:is([aria-pressed='true'], [aria-selected='true'], [aria-checked='true'], .btn-on) { background: var(--panel); color: var(--ink); box-shadow: 0 0 0 1px var(--rule-2); } }
 
 /* theme surfaces. The grid keys apply only when the theme sets them (theme.ts adds the attribute).
-   A selected cell carries data-selected; the class match is for the cells of before that attribute. */
+   cell_selection is the cursor's cell only (aria-selected): it is often the accent, and on the whole row it hid the cursor. Its
+   ring is the text colour, so that it shows where the theme's other colours are close to each other. The other selected cells
+   (data-selected) keep the tint of the accent, with the text colour also for NULL marks and JSON. */
 html[data-grid-line] [role='grid'] { --rule: var(--grid-line); }
-html[data-cell-selection] [role='grid'] [role='gridcell'][data-selected] { background-color: var(--cell-selection) !important; }
-html[data-cell-selection] [role='grid'] [role='gridcell'][data-selected], html[data-cell-selection] [role='grid'] [role='gridcell'][data-selected] * { color: var(--cell-selection-fg, inherit) !important; }
+html[data-cell-selection] [role='grid'] { --cell-ring: var(--ink); }
+html[data-cell-selection] [role='grid'] [role='gridcell'][data-selected], html[data-cell-selection] [role='grid'] [role='gridcell'][data-selected] * { color: var(--ink) !important; }
+html[data-cell-selection] [role='grid'] [role='gridcell'][data-selected][aria-selected='true'] { background-color: var(--cell-selection) !important; }
+html[data-cell-selection] [role='grid'] [role='gridcell'][data-selected][aria-selected='true'], html[data-cell-selection] [role='grid'] [role='gridcell'][data-selected][aria-selected='true'] * { color: var(--cell-selection-fg, inherit) !important; }
 /* [web] auto_hide_scrollbars: thin bars show only while the pointer is over the scroller */
 html.scrollbars-auto * { scrollbar-color: transparent transparent; }
 html.scrollbars-auto *:hover { scrollbar-color: var(--rule-2) transparent; }
@@ -190,3 +194,19 @@ html.scrollbars-auto *:hover::-webkit-scrollbar-thumb { background-color: var(--
 html[data-theme-switch] *, html[data-theme-switch] ::before, html[data-theme-switch] ::after { transition: none !important; }
 /* reduced motion: the loading bars keep their meaning without sliding */
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; } }
+/* forced colours (Windows' contrast themes): the browser drops every background and shadow, which are what marks the current thing here.
+   The same states get an outline in the system's colours. The selected one has a solid line, one that also has the focus a double line. */
+@media (forced-colors: active) {
+  :is([role='option'], [role='tab'], [data-sb-item], tr)[aria-selected='true'], [data-sb-item][aria-current='true'], nav [aria-current='true'], button:is([aria-pressed='true'], [aria-checked='true'], .btn-on) { outline: 2px solid Highlight; outline-offset: -2px; }
+  :is([role='option'], [role='tab'], [data-sb-item], tr)[aria-selected='true']:focus-visible, [data-sb-item][aria-current='true']:focus-visible, nav [aria-current='true']:focus-visible, button:is([aria-pressed='true'], [aria-checked='true'], .btn-on):focus-visible { outline: 5px double Highlight; outline-offset: -5px; }
+  /* the grid: the cells that are picked are dashed, the cursor's is solid, and a changed value is underlined. A deleted row is struck
+     through and a new one has a plus for its number, in every mode */
+  [role='grid']:focus-visible { outline: 1px solid Highlight; outline-offset: -1px; }
+  [role='gridcell'][data-selected] { outline: 1px dashed Highlight; outline-offset: -1px; }
+  [role='gridcell'][aria-selected='true'] { outline: 3px solid Highlight; outline-offset: -3px; }
+  [role='gridcell'][data-edited], [data-ctx='detail'] [data-edited] [data-value] { text-decoration: underline 2px; text-underline-offset: 3px; }
+  /* the row details: the field of the cursor's cell */
+  [data-ctx='detail'] [aria-current='true'] { outline: 2px solid Highlight; outline-offset: -2px; }
+  /* the dot of a tab with unsent changes */
+  .bg-current { background-color: CanvasText; }
+}

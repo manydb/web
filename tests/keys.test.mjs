@@ -27,7 +27,7 @@ test('canon matches the Go keymap spelling', () => {
   ]) assert.equal(canon(ev(e)), want)
 })
 
-import { Machine, isPrintable, keysLocked } from '../src/utils/keys.ts'
+import { Machine, isPrintable, keysLocked, panelKeys } from '../src/utils/keys.ts'
 
 test('a bare printable key typed into a text field is text, not a no-prefix shortcut', () => {
   const map = { prefix: 'ctrl+b', bindings: [
@@ -50,4 +50,11 @@ test('P2-28: shortcuts are off while the lock screen is up', () => {
   document.documentElement.dataset.locked = '1'
   assert.equal(keysLocked(), true)
   delete globalThis.document
+})
+
+test('the panel after the prefix: the pane\'s keys, then the global ones, by description, with the tab keys as one', () => {
+  const b = (Action, Key, Context, Desc) => ({ Action, Key, Context, NoPrefix: false, Desc })
+  const { pane, global } = panelKeys([b('tab_1', '1', 'global', 'go to tab 1'), b('tab_2', '2', 'global', 'go to tab 2'), b('commit', 's', 'global', 'commit'), b('undo', 'alt+z', 'grid', 'undo'), b('add_row', 'i', 'grid', 'add row')])
+  assert.deepEqual(pane.map((k) => [k.key, k.desc]), [['i', 'add row'], ['M-z', 'undo']])
+  assert.deepEqual(global.map((k) => [k.key, k.desc]), [['s', 'commit'], ['1-9', 'go to tab']])
 })

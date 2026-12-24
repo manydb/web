@@ -12,11 +12,14 @@ import { buildKeyTree, flattenKeys, isFuzzy, matchName, type KeyRow } from '../.
 import { useCutList } from '../../hooks/useCutList'
 import { copyText } from '../../utils/copy'
 import { refOfKey } from '../../utils/links'
-import { filterMenu, kindCaps, noSchemas, whyNot, type MenuItem } from '../../utils/menus'
+import { systemCaps, systemNote, systemTables, type Schemas } from '../../utils/system'
+import { filterMenu, kindCaps, whyNot, type MenuItem } from '../../utils/menus'
 import { cannot } from '../shell/Logo'
 import { onPlace, whereIs } from '../../utils/showing'
 import { createTemplate } from '../../utils/templates'
+import { DATA_FILES, importable } from '../../utils/dropped'
 import { Icon, type IconName } from '../shell/Icon'
+import { returnsTo } from '../shell/Layer'
 import { Splitter } from '../shell/Splitter'
 import { ObjectTree, type TreeAria, type TreeRow } from './ObjectTree'
 import { presetName, themed } from '../../utils/theme'
@@ -28,8 +31,6 @@ const colorKey = (conn: string) => `manydb-objcolors:${conn}`
 const loadColors = (conn: string): Record<string, string> => { try { return JSON.parse(localStorage.getItem(colorKey(conn)) || '{}') } catch { return {} } }
 const SWATCHES = ['#7aa2f7', '#4fc4a0', '#e0af68', '#ff9a5c', '#f7768e', '#bb9af7']
 
-// shortcut: system schemas are recognised by name; the drivers do not flag them
-const SYSTEM_SCHEMA = /^(information_schema|pg_.*|mysql|performance_schema|sys|system|INFORMATION_SCHEMA)$/
 // a read-only connection refuses these, so its menus leave them out
 const WRITES = new Set(['new_table', 'new_schema', 'new_database', 'drop_schema', 'import', 'clone', 'rename', 'truncate', 'delete_item'])
 // the icon before a name says what kind of thing it is: a table, something that reads like one, or code
@@ -38,7 +39,7 @@ const KINDS: [string, string][] = [['table', 'Tables'], ['view', 'Views'], ['mat
 
 // a row eases its background in on hover and slides its name a little right; the row of the table the focused tab
 // shows (current) keeps the accent bar and a tint, so the open table is found at a glance
-const SB_ROW = 'mx-1.5 rounded-[5px] font-mono text-small hover:bg-hover focus-visible:bg-hover'
+const SB_ROW = 'select-none mx-1.5 rounded-[5px] font-mono text-small hover:bg-hover focus-visible:bg-hover'
 const SB_OPEN = 'bg-tint hover:bg-tint focus-visible:bg-tint text-ink font-medium'
 
 type Props = {
@@ -55,8 +56,9 @@ export function Sidebar({ open, collapsed, head: top, foot, sid, info, meta, onO
   const sb = meta.config.sidebar
   // the schema shown is the session's current schema: switching it on the server makes the editor, search, Open anything,
   // completion and the status bar follow, and it survives a reload (the terminal's sidebar does the same)
-  const schema = info.schema
-  const setSchema = (name: string) => switchSchema(sid, name).then((i) => qc.setQueryData(['session', sid], i), (e) => notify(e instanceof Error ? e.message : String(e)))
+  const [seen, setSeen] = useState('') // where the session cannot switch, only the list goes to another schema (the terminal's sidebar does the same)
+  const schema = (info.schemaFixed && seen) || info.schema
+  const setSchema = (name: string) => info.schemaFixed ? setSeen(name) : switchSchema(sid, name).then((i) => qc.setQueryData(['session', sid], i), (e) => notify(e instanceof Error ? e.message : String(e)))
   const [filter, setFilter] = useState('')
   const [menuAt, setMenuAt] = useState<{ o: DbObject; x: number; y: number } | null>(null) // the object menu and where it opens
   const setMenu = (o: DbObject | null, at?: { x: number; y: number }) => setMenuAt(o ? { o, x: at?.x ?? 120, y: at?.y ?? 120 } : null)
@@ -71,19 +73,38 @@ export function Sidebar({ open, collapsed, head: top, foot, sid, info, meta, onO
   const [marked, setMarked] = useState<Map<string, DbObject>>(new Map()) // multi-select: delete, export and truncate act on every marked item
   const onAction = useRef<(a: string) => boolean>(() => false)
   const filterBox = useRef<HTMLInputElement>(null)
-  const last = useRef<DbObject | null>(null) // the item last clicked: truncate / delete_item act on it
+  // mark / truncate / delete_item act on the row that has the focus now, never on one remembered from before: with the focus in the filter box,
+  // on a section title or on nothing, the table clicked last may not even be in the list any more. Each drawn row says which object it is.
+  const drawn = useRef(new WeakMap<Element, DbObject>())
+  const isRow = (o: DbObject) => (el: HTMLElement | null) => { if (el) drawn.current.set(el, o) }
+  const target = () => {
+    const at = document.activeElement?.closest('[role=dialog]') ? returnsTo() : document.activeElement // Open anything runs an action before it gives the focus back
+    const row = at?.isConnected ? at.closest('[data-sb-item]') : null
+    return (row && drawn.current.get(row)) ?? null
+  }
   // A click opens its row at once, and the list may move under the pointer as it does (Recent takes the table in). So the second click of a
   // double click is not asked what it landed on: it belongs to the row the first one opened. That table gets a tab of its own, and the
   // workspace brings back the tab the first click took (Workspace: ghost). Heard in the capture phase, before any row or title.
-  const opened = useRef<DbObject | null>(null)
-  const secondClick = (e: React.MouseEvent) => {
-    if (!(e.target as Element).closest('[role=tree]')) return
-    if (e.detail < 2) { opened.current = null; return } // a first click: the row it lands on, if any, sets it again
-    const o = opened.current
-    if (!o) return // the double click of a section title or a button
-    e.stopPropagation(); e.preventDefault()
-    if (e.detail === 2) window.dispatchEvent(new CustomEvent('manydb:open', { cancelable: true, detail: { obj: o, newTab: true, second: true } }))
+  // The second press takes no focus either: the keys act on the row that has it (target), and that stays the one of the first press. And
+  // where the first click opened nothing (Pin moves the list too), a second one that landed on another row is nobody's.
+  const opened = useRef<DbObject | null>(null), pressed = useRef<Element | null>(null)
+  const rowOf = (e: React.MouseEvent) => (e.target as Element).closest('[data-index]') // a row of the list keeps its element when it moves
+  const press = (e: React.MouseEvent) => {
+    if (e.detail < 2) { opened.current = null; pressed.current = rowOf(e) } else if (rowOf(e) !== pressed.current) e.preventDefault()
   }
+  const secondClick = (e: React.MouseEvent) => {
+    if (e.detail < 2) { opened.current = null; return } // a first click: the row it lands on, if any, sets it again
+    if (!(e.target as Element).closest('[role=tree]')) return
+    const o = opened.current
+    if (!o && rowOf(e) === pressed.current) return // the double click of a section title or a button
+    e.stopPropagation(); e.preventDefault()
+    if (o && e.detail === 2) window.dispatchEvent(new CustomEvent('manydb:open', { cancelable: true, detail: { obj: o, newTab: true, second: true } }))
+  }
+  const openRow = (o: DbObject) => (e: React.MouseEvent) => { if (e.detail < 2) { opened.current = o; holdRecent(o); onOpen(o) } } // at once; the second click of a double click is secondClick's
+  // Recent takes in what a click opened once the pointer has left the list: moved at once, the rows would slide away under a second click or the
+  // next one. by: what came first before the click, and what was clicked; when something else comes first, it was opened elsewhere and the list is shown as it is.
+  const [held, setHeld] = useState<{ keys: string[]; by: (string | undefined)[] } | null>(null)
+  const holdRecent = (o: DbObject) => setHeld((h) => { const on = h?.by.includes(latest[0]) ? h : { keys: latest, by: [latest[0]] }; return { keys: on.keys, by: [...on.by, recentKey(o)] } })
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [folders, setFolders] = useState<Set<string>>(new Set()) // open Redis key folders
   // sections (Pinned, Recent, each group, each kind) fold like a dropdown; the folded ones are remembered per connection, and a filter opens them all
@@ -104,13 +125,15 @@ export function Sidebar({ open, collapsed, head: top, foot, sid, info, meta, onO
     return () => window.removeEventListener('manydb:action', h)
   }, [])
 
-  const schemas = useQuery({ queryKey: ['schemas', sid, info.database], queryFn: () => api<{ schemas: string[] | null }>('GET', `/sessions/${sid}/schemas`), enabled: info.caps.Schemas, gcTime: 0 })
+  const schemas = useQuery({ queryKey: ['schemas', sid, info.database], queryFn: () => api<Schemas>('GET', `/sessions/${sid}/schemas`), enabled: info.caps.Schemas, gcTime: 0 })
+  const listed = schemas.data && [...(schemas.data.schemas ?? []), ...(schemas.data.system ?? [])] // the server's own come last
+  useEffect(() => { if (seen && listed && !listed.includes(seen)) setSeen('') }, [seen, schemas.data]) // it was dropped
   const objects = useQuery({ queryKey: ['objects', sid, info.database, schema], queryFn: () => api<DbObject[]>('GET', `/sessions/${sid}/objects` + qs({ schema })), gcTime: 0 })
-  const short = useQuery({ queryKey: ['shortcuts', sid], queryFn: () => api<{ pinned: string[]; recent: string[] }>('GET', '/state/shortcuts' + qs({ conn: info.name })), gcTime: 0 })
-  const groupsQ = useQuery({ queryKey: ['groups', sid], queryFn: () => api<{ groups: ItemGroup[] }>('GET', '/state/groups' + qs({ conn: info.name })), gcTime: 0 })
+  const short = useQuery({ queryKey: ['shortcuts', sid], queryFn: () => api<{ pinned: string[]; recent: string[] }>('GET', '/state/shortcuts' + qs({ conn: info.name, session: sid })), gcTime: 0 })
+  const groupsQ = useQuery({ queryKey: ['groups', sid], queryFn: () => api<{ groups: ItemGroup[] }>('GET', '/state/groups' + qs({ conn: info.name, session: sid })), gcTime: 0 })
   const groups = groupsQ.data?.groups ?? []
-  const saveGroups = (next: ItemGroup[]) => api('PUT', '/state/groups' + qs({ conn: info.name }), { groups: next.filter((g) => g.items.length) }).then(() => groupsQ.refetch(), (e) => notify(e instanceof Error ? e.message : String(e)))
-  const pin = useMutation({ mutationFn: (o: ObjRef) => api('POST', '/state/pin', { Conn: info.name, Item: keyOf(o) }), onSuccess: () => qc.invalidateQueries({ queryKey: ['shortcuts', sid] }) })
+  const saveGroups = (next: ItemGroup[]) => api('PUT', '/state/groups' + qs({ conn: info.name, session: sid }), { groups: next.filter((g) => g.items.length) }).then(() => groupsQ.refetch(), (e) => notify(e instanceof Error ? e.message : String(e)))
+  const pin = useMutation({ mutationFn: (o: ObjRef) => api('POST', '/state/pin' + qs({ session: sid }), { Conn: info.name, Item: keyOf(o) }), onSuccess: () => qc.invalidateQueries({ queryKey: ['shortcuts', sid] }) })
 
   const all = objects.data ?? []
   const more = useCutList(sid, info, ['objects', sid, info.database, schema], objects.data, filter)
@@ -124,7 +147,8 @@ export function Sidebar({ open, collapsed, head: top, foot, sid, info, meta, onO
   // An engine without schemas lists everything it has: a name that is missing there was dropped, renamed or belongs to another database.
   const lookup = (k: string) => byKey(k) ?? (info.caps.Schemas && objects.data && k.includes('.') ? { ...refOfKey(k.replace(/ \((package|trigger)\)$/, ''), schemas.data?.schemas ?? []), Kind: / \((package|trigger)\)$/.exec(k)?.[1] ?? 'table', Detail: '' } : more.cut ? { Schema: '', Name: k.replace(/^\./, ''), Kind: 'table', Detail: '' } : undefined) // a cut list may leave it out
   const pinned = (short.data?.pinned ?? []).map(lookup).filter(Boolean) as DbObject[]
-  const recent = (short.data?.recent ?? []).map(lookup).filter(Boolean).slice(0, 8) as DbObject[]
+  const latest = short.data?.recent ?? []
+  const recent = (held?.by.includes(latest[0]) ? held.keys : latest).map(lookup).filter(Boolean).slice(0, 8) as DbObject[]
   const isPinned = (o: ObjRef) => (short.data?.pinned ?? []).includes(keyOf(o))
 
   const admin = async (op: string, ref: ObjRef, opts?: Record<string, string>, refs?: ObjRef[]) => {
@@ -134,13 +158,15 @@ export function Sidebar({ open, collapsed, head: top, foot, sid, info, meta, onO
       // once it is applied the workspace closes the tabs of what is gone and renames the tab of what was renamed (Plan.then): left open, such a
       // tab reloads, fails with "no such table" over the rows it had, and the delete looks as if it had not happened
       if (op === 'drop') plan.then = { dropped: refs ?? [ref] }
+      else if (op === 'truncate') plan.then = { emptied: refs ?? [ref] }
       else if (op === 'drop_schema') plan.then = { droppedSchema: ref.Schema }
       else if (op === 'rename' && opts?.new_name) plan.then = { renamed: [ref, opts.new_name] }
       onPlan(plan); if (refs) setMarked(new Map())
     } catch (e) { notify(e instanceof Error ? e.message : String(e)) }
   }
   // Delete / Truncate of one object asks what the terminal's form asks: its name typed, Cascade, and Restart identity on PostgreSQL
-  const dropOrTruncate = async (op: 'drop' | 'truncate', o: DbObject) => {
+  const dropOrTruncate = async (op: 'drop' | 'truncate', o: DbObject, wasMarked = false) => {
+    if (systemTables(info.caps.Dialect, o.Schema)) return notify(systemNote(o.Schema))
     if (info.caps.NoDropKinds?.includes(o.Kind)) return notify(cannot(info.driver, `${op} a ${o.Kind}`)) // the menu does not offer it, a key still comes here
     const verb = op === 'drop' ? 'Delete' : 'Truncate'
     const typed = await askMatch(`${verb} ${o.Name}? This cannot be undone. Type its name to confirm`, o.Name, onPlace(sid, o.Schema))
@@ -150,16 +176,18 @@ export function Sidebar({ open, collapsed, head: top, foot, sid, info, meta, onO
     // the answer goes into the preview, which still asks before anything is sent; the same rule as Capabilities.CanCascade
     if (info.caps.Cascade && (o.Kind === 'table' || info.caps.Dialect === 'postgres') && await confirm(`Also ${op === 'drop' ? 'drop' : 'truncate'} everything that depends on ${o.Name}?`, undefined, op === 'drop' ? 'Drop with dependents' : 'Truncate with dependents', op === 'drop' ? 'Drop only this' : 'Truncate only this')) opts.cascade = 'true'
     if (op === 'truncate' && info.caps.Dialect === 'postgres' && await confirm('Also reset the sequences of the table (restart identity)?', undefined, 'Reset the sequences', 'Keep the sequences')) opts.restart_identity = 'true'
-    admin(op, o, opts)
+    admin(op, o, opts, wasMarked ? [o] : undefined)
   }
   const marks = [...marked.values()]
-  // delete / truncate act on every marked item (a truncate only on the tables among them), else on the item last clicked
+  // delete / truncate act on every marked item (a truncate only on the tables among them), else on the item that has the focus
   // like the terminal's form, the number of tables is typed first: a stale mark cannot be confirmed by habit
   const bulk = async (op: 'drop' | 'truncate') => {
     const list = op === 'truncate' ? marks.filter((o) => o.Kind === 'table') : marks
     if (!list.length) return notify('Mark some tables first (space)')
+    const own = list.find((o) => systemTables(info.caps.Dialect, o.Schema)); if (own) return notify(systemNote(own.Schema))
+    if (list.length === 1) return dropOrTruncate(op, list[0], true) // its name is typed: a filter may hide the marked table, and "1" does not say which it is
     const n = String(list.length)
-    const typed = await askMatch(`${op === 'drop' ? 'Delete' : 'Truncate'} ${list.length} table${list.length === 1 ? '' : 's'}? This cannot be undone. Type ${n} (the number of tables) to confirm`, n, [onPlace(sid), list.map(keyOf).join(', ')].filter(Boolean).join('\n'))
+    const typed = await askMatch(`${op === 'drop' ? 'Delete' : 'Truncate'} ${list.length} tables? This cannot be undone. Type ${n} (the number of tables) to confirm`, n, [onPlace(sid), list.map(keyOf).join(', ')].filter(Boolean).join('\n'))
     if (typed === null) return
     admin(op, list[0], undefined, list)
   }
@@ -172,23 +200,24 @@ export function Sidebar({ open, collapsed, head: top, foot, sid, info, meta, onO
     const t = await ask(`Type the name of the schema to drop (${schema} is the one shown)`, schema); if (!t) return
     const again = await ask(`Type ${t} again to drop schema ${t} and everything in it, on ${whereIs(sid, '')}`); if (again === null) return
     if (again !== t) return notify('The names did not match; nothing dropped.')
-    const cascade = await confirm(`Also drop everything inside ${t} (CASCADE)?`, undefined, 'Drop with its contents', 'Drop only if empty')
+    const cascade = info.caps.Dialect !== 'mssql' && await confirm(`Also drop everything inside ${t} (CASCADE)?`, undefined, 'Drop with its contents', 'Drop only if empty') // SQL Server has no CASCADE here
     admin('drop_schema', { Schema: t, Name: '', Kind: '' }, cascade ? { cascade: 'true' } : {})
   }
-  const schemaOps = info.caps.Schemas && info.caps.Dialect === 'postgres'
   onAction.current = (a) => {
     switch (a) {
-      case 'new_database': if (info.caps.NoDatabases) notify(cannot(info.driver, `create a ${info.caps.DatabaseNoun || 'database'}`)); else setCreate('database'); return true // the database picker's menu asks for it
+      case 'new_database': setCreate('database'); return true // the database picker's menu asks for it
       case 'sidebar_search': filterBox.current?.focus(); filterBox.current?.select(); return true
-      case 'new_schema': if (schemaOps) newSchema(); else notify(noSchemas(info.caps, info.driver)); return true
-      case 'mark': if (last.current) toggleMark(last.current); else notify('Click an item in the list first'); return true
-      case 'truncate': case 'delete_item':
+      case 'new_schema': newSchema(); return true
+      case 'mark': { const o = target(); if (o) toggleMark(o); else notify('Click an item in the list first'); return true }
+      case 'truncate': case 'delete_item': {
+        const o = target()
         if (info.caps.NoDrop) notify(cannot(info.driver, 'drop or truncate tables'))
+        else if (!o) notify('Click an item in the list first')
         else if (marked.size) bulk(a === 'truncate' ? 'truncate' : 'drop')
-        else if (!last.current) notify('Click an item in the list first')
-        else if (a === 'truncate' && last.current.Kind !== 'table') notify('Only tables can be truncated')
-        else dropOrTruncate(a === 'truncate' ? 'truncate' : 'drop', last.current)
+        else if (a === 'truncate' && o.Kind !== 'table') notify('Only tables can be truncated')
+        else dropOrTruncate(a === 'truncate' ? 'truncate' : 'drop', o)
         return true
+      }
       case 'export': if (marked.size) { setMany(marks.filter((o) => o.Kind === 'table')); return true } return false // otherwise the open tab exports
     }
     return false
@@ -204,7 +233,8 @@ export function Sidebar({ open, collapsed, head: top, foot, sid, info, meta, onO
 
   const copyName = (o: ObjRef) => copyText(o.Schema ? `${o.Schema}.${o.Name}` : o.Name).then(() => notify('Copied the name'), (e) => notify(String(e)))
   const askNewTable = async () => {
-    if (info.caps.Editor !== 'sql' || info.caps.NoDesign) return notify(info.caps.NoDesign ? cannot(info.driver, 'design tables') : `${info.driver} has no table designer: create it with a query`)
+    if (systemTables(info.caps.Dialect, schema)) return notify(systemNote(schema))
+    if (info.refused?.new_table) return notify(info.refused.new_table) // the menu of MongoDB and Redis has the entry, for this answer
     const n = await ask('New table name'); if (n?.trim()) setNewTable(n.trim())
   }
   const fireOpen = (o: DbObject, d: Record<string, unknown>) => window.dispatchEvent(new CustomEvent('manydb:open', { cancelable: true, detail: { obj: o, ...d } }))
@@ -236,14 +266,14 @@ export function Sidebar({ open, collapsed, head: top, foot, sid, info, meta, onO
       case 'diagram': return onDiagram(o)
       case 'query_builder': return onBuild(o)
       case 'set_color': return setColorFor(o)
-      case 'new_schema': return schemaOps ? newSchema() : notify(noSchemas(info.caps, info.driver))
-      case 'drop_schema': return schemaOps ? dropSchema() : notify(info.caps.NoSchemaDDL ? noSchemas(info.caps, info.driver) : 'Only PostgreSQL schemas can be dropped here')
+      case 'new_schema': return newSchema()
+      case 'drop_schema': return dropSchema()
     }
     if (a.startsWith('group_remove:')) { const g = a.slice(13); saveGroups(groups.map((x) => (x.name === g ? { ...x, items: x.items.filter((i) => i !== keyOf(o)) } : x))) }
   }
   const objectItems = (o: DbObject): [string, () => void, string?][] => {
     const inGroups = groups.filter((g) => g.items.includes(keyOf(o)))
-    const list = filterMenu(meta.menus?.sidebar_object ?? [{ label: 'Open', action: 'open' }], { kind: o.Kind, caps: kindCaps(info.caps, o.Kind), marked: marked.has(markKey(o)), inGroup: inGroups.length > 0 }).filter((it) => !info.readOnly || !WRITES.has(it.action))
+    const list = filterMenu(meta.menus?.sidebar_object ?? [{ label: 'Open', action: 'open' }], { kind: o.Kind, caps: kindCaps(systemCaps(info.caps, o.Schema), o.Kind), marked: marked.has(markKey(o)), inGroup: inGroups.length > 0 }).filter((it) => !info.readOnly || !WRITES.has(it.action))
     // one "Remove from group" entry per group the item is in
     return list.flatMap((it: MenuItem): [string, () => void, string?][] => it.action === 'group_remove'
       ? inGroups.map((g) => [inGroups.length > 1 ? `${it.label} ${g.name}` : it.label, () => doObject('group_remove:' + g.name, o)])
@@ -256,7 +286,7 @@ export function Sidebar({ open, collapsed, head: top, foot, sid, info, meta, onO
       case 'new_view': return onQueryText(createTemplate('view', info.caps.Dialect, schema))
       case 'new_matview': return onQueryText(createTemplate('matview', info.caps.Dialect, schema))
       case 'new_function': return onQueryText(createTemplate('function', info.caps.Dialect, schema))
-      case 'new_schema': return schemaOps ? newSchema() : notify(noSchemas(info.caps, info.driver))
+      case 'new_schema': return newSchema()
       case 'new_database': return setCreate('database')
       case 'new_group': { // shortcut: a group exists only once it holds items, so the marked items become its first members
         if (!marked.size) return notify('Mark some items first (space), then create the group from them')
@@ -269,19 +299,20 @@ export function Sidebar({ open, collapsed, head: top, foot, sid, info, meta, onO
     const n = { ...colors }; c ? (n[keyOf(o)] = c) : delete n[keyOf(o)]
     setColors(n); try { localStorage.setItem(colorKey(info.name), JSON.stringify(n)) } catch { /* private mode */ }
   }
-  const dropFile = (o: DbObject, e: React.DragEvent) => { // a CSV / JSON / SQL file dropped on a table opens the import wizard on it
+  const dropFile = (o: DbObject, e: React.DragEvent) => { // a data file dropped on a table opens the import wizard on it
     setOver(''); if (o.Kind !== 'table') return
     const f = e.dataTransfer.files?.[0]
     if (!f) return
     e.preventDefault()
-    if (info.caps.NoEdit) return notify(cannot(info.driver, 'import rows'))
-    if (!/\.(csv|tsv|json|sql)$/i.test(f.name)) return notify('Drop a CSV, JSON or SQL file')
+    if (info.refused?.import) return notify(info.refused.import)
+    if (systemTables(info.caps.Dialect, o.Schema)) return notify(systemNote(o.Schema))
+    if (!importable(f.name)) return notify(`Drop a ${DATA_FILES}`)
     setTool({ kind: 'import', obj: o, file: f })
   }
   const rowKey = (o: DbObject | null, e: React.KeyboardEvent<HTMLDivElement>, open = () => onOpen(o!)) => { // o is null on a folder of Redis keys
     if (e.target !== e.currentTarget) return // Pin, Actions and the column arrow in the row answer their own keys
-    if (e.key === 'Enter') { e.preventDefault(); if (o) last.current = o; open() }
-    else if (o && (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey))) { e.preventDefault(); last.current = o; const r = e.currentTarget.getBoundingClientRect(); setMenu(o, { x: r.left + 24, y: r.bottom }) }
+    if (e.key === 'Enter') { e.preventDefault(); open() }
+    else if (o && (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey))) { e.preventDefault(); const r = e.currentTarget.getBoundingClientRect(); setMenu(o, { x: r.left + 24, y: r.bottom }) }
     else return // the arrows are the list's (ObjectTree)
     e.stopPropagation()
   }
@@ -291,9 +322,9 @@ export function Sidebar({ open, collapsed, head: top, foot, sid, info, meta, onO
   const withCols = (o: ObjRef) => sb.ShowColumns && ['table', 'view', 'matview'].includes(o.Kind)
   // qualify: Pinned and Recent mix schemas, so an item from a schema other than the one shown carries its schema
   const item = (o: DbObject, aria: TreeAria, qualify = false) => (
-    <div {...aria} aria-expanded={withCols(o) ? expanded.has(keyOf(o)) : undefined} className={`group flex items-center gap-[7px] h-[26px] pl-1.5 pr-1 cursor-pointer ${SB_ROW} ${marked.has(markKey(o)) ? 'bg-soft-2 hover:bg-soft-2' : isCur(o) ? SB_OPEN : ''} ${over === keyOf(o) ? 'outline outline-1 -outline-offset-1 outline-accent' : ''}`} data-sb-item tabIndex={0} role="treeitem" aria-selected={marked.has(markKey(o)) || undefined} aria-current={isCur(o) || undefined}
-      onClick={(e) => { last.current = o; if (e.detail < 2) { opened.current = o; onOpen(o) } }} // at once; the second click of a double click is secondClick's
-      onKeyDown={(e) => rowKey(o, e)} onContextMenu={(e) => { e.preventDefault(); last.current = o; setMenu(o, { x: e.clientX, y: e.clientY }) }}
+    <div {...aria} ref={isRow(o)} aria-expanded={withCols(o) ? expanded.has(keyOf(o)) : undefined} className={`group flex items-center gap-[7px] h-[26px] pl-1.5 pr-1 cursor-pointer ${SB_ROW} ${marked.has(markKey(o)) ? 'bg-soft-2 hover:bg-soft-2' : isCur(o) ? SB_OPEN : ''} ${over === keyOf(o) ? 'outline outline-1 -outline-offset-1 outline-accent' : ''}`} data-sb-item tabIndex={0} role="treeitem" aria-selected={marked.has(markKey(o)) || undefined} aria-current={isCur(o) || undefined}
+      onClick={openRow(o)}
+      onKeyDown={(e) => rowKey(o, e)} onContextMenu={(e) => { e.preventDefault(); setMenu(o, { x: e.clientX, y: e.clientY }) }}
       onDragOver={(e) => { if (o.Kind === 'table' && e.dataTransfer.types.includes('Files')) { e.preventDefault(); setOver(keyOf(o)) } }} onDragLeave={() => setOver('')} onDrop={(e) => dropFile(o, e)}>
       {withCols(o) && <button className="btn-ghost -ml-1 -mr-1 px-0.5" aria-label={expanded.has(keyOf(o)) ? 'Hide columns' : 'Show columns'} aria-expanded={expanded.has(keyOf(o))} onClick={(e) => { e.stopPropagation(); toggle(keyOf(o)) }}><Icon n="caret" size={12} className={expanded.has(keyOf(o)) ? '' : '-rotate-90'} /></button>}
       <Icon n={KIND_ICON[o.Kind] ?? 'routine'} className={isCur(o) ? 'text-accent-ink' : 'text-ink-3'} />{colors[keyOf(o)] && <span className="w-2 h-2 rounded-full flex-none" style={{ background: themed(colors[keyOf(o)]) }} aria-hidden />}<span className="flex-1 truncate" title={`${o.Name} (${o.Kind})`}>{marked.has(markKey(o)) ? <span className="text-accent-ink">● </span> : ''}{qualify && o.Schema && o.Schema !== schema ? <span className="text-ink-3">{o.Schema}.</span> : null}{o.Name}</span>
@@ -314,8 +345,8 @@ export function Sidebar({ open, collapsed, head: top, foot, sid, info, meta, onO
     ? <div {...aria} className={`flex items-center gap-1.5 h-[26px] pr-2 cursor-pointer ${SB_ROW}`} style={{ paddingLeft: 6 + r.depth * 14 }} data-sb-item tabIndex={0} role="treeitem" aria-expanded={r.open}
         onClick={() => foldKeys(r.path)} onKeyDown={(e) => rowKey(null, e, () => foldKeys(r.path))}>
         <span aria-hidden>{r.open ? '▾' : '▸'}</span><span className="flex-1 truncate">{r.seg}</span><span className="text-ink-3 text-caption" title={more.cut ? 'There may be more: not every key is listed' : undefined}>{r.count}{more.cut ? '+' : ''}</span></div>
-    : <div {...aria} className={`flex items-center gap-2 h-[26px] pr-2 cursor-pointer ${SB_ROW} ${isCur(r.obj!) ? SB_OPEN : ''}`} style={{ paddingLeft: 6 + r.depth * 14 }} data-sb-item tabIndex={0} role="treeitem" title={r.obj!.Name} aria-current={isCur(r.obj!) || undefined}
-        onClick={() => { last.current = r.obj!; onOpen(r.obj!) }} onKeyDown={(e) => rowKey(r.obj!, e)} onContextMenu={(e) => { e.preventDefault(); last.current = r.obj!; setMenu(r.obj!, { x: e.clientX, y: e.clientY }) }}>
+    : <div {...aria} ref={isRow(r.obj!)} className={`flex items-center gap-2 h-[26px] pr-2 cursor-pointer ${SB_ROW} ${isCur(r.obj!) ? SB_OPEN : ''}`} style={{ paddingLeft: 6 + r.depth * 14 }} data-sb-item tabIndex={0} role="treeitem" title={r.obj!.Name} aria-current={isCur(r.obj!) || undefined}
+        onClick={openRow(r.obj!)} onKeyDown={(e) => rowKey(r.obj!, e)} onContextMenu={(e) => { e.preventDefault(); setMenu(r.obj!, { x: e.clientX, y: e.clientY }) }}>
         <span className="flex-1 truncate">{r.seg}</span>{r.obj!.Detail && <span className="font-mono text-caption text-ink-3 max-w-[7em] truncate">{r.obj!.Detail}</span>}</div>
 
   // nothing to list: the filter matches no object, or the schema (or key space) is empty
@@ -332,7 +363,7 @@ export function Sidebar({ open, collapsed, head: top, foot, sid, info, meta, onO
   } else for (const { k, label, list } of kinds) if (list.length) section('kind:' + k, k === 'table' && info.caps.Editor === 'mongo' ? 'Collections' : label, list)
 
   return (
-    <div className={`relative w-[clamp(180px,var(--sb-w,260px),30vw)] flex-none border-r border-rule flex-col min-h-0 bg-[var(--sidebar-bg,var(--panel))] max-[760px]:fixed max-[760px]:z-30 max-[760px]:inset-y-0 max-[760px]:left-0 max-[760px]:w-[min(86vw,320px)] max-[760px]:motion-safe:transition-transform max-[760px]:duration-150 max-[760px]:ease-out ${open ? 'max-[760px]:translate-none max-[760px]:shadow-pop' : 'max-[760px]:-translate-x-[102%]'} ${collapsed ? 'hidden max-[760px]:flex' : 'flex'}`} data-ctx="sidebar" onClickCapture={secondClick}>
+    <div className={`relative w-[clamp(180px,var(--sb-w,260px),30vw)] flex-none border-r border-rule flex-col min-h-0 bg-[var(--sidebar-bg,var(--panel))] max-[760px]:fixed max-[760px]:z-30 max-[760px]:inset-y-0 max-[760px]:left-0 max-[760px]:w-[min(86vw,320px)] max-[760px]:motion-safe:transition-transform max-[760px]:duration-150 max-[760px]:ease-out ${open ? 'max-[760px]:translate-none max-[760px]:shadow-pop' : 'max-[760px]:-translate-x-[102%]'} ${collapsed ? 'hidden max-[760px]:flex' : 'flex'}`} data-ctx="sidebar" onMouseDownCapture={press} onClickCapture={secondClick}>
       <Splitter pane="sb" edge="right" label="Resize the sidebar" />
       {top}
       <div className="flex flex-col gap-1.5 flex-none px-2 pt-2 pb-1">
@@ -346,11 +377,11 @@ export function Sidebar({ open, collapsed, head: top, foot, sid, info, meta, onO
           <button className={`btn-ghost btn-icon ${objects.isFetching ? 'motion-safe:animate-[spin_1s_linear_infinite]' : ''}`} title="Refresh the list" aria-label="Refresh the list" onClick={() => { objects.refetch(); more.refetch(); short.refetch() }}><Icon n="refresh" /></button>
         </div>
         {info.caps.Schemas && (
-          <Select className="w-full" aria-label="Schema" value={schema} onChange={setSchema} options={(schemas.data?.schemas ?? [schema]).filter((n) => sb.LoadSystemSchemas || n === schema || !SYSTEM_SCHEMA.test(n))} />
+          <Select className="w-full" aria-label="Schema" value={schema} onChange={setSchema} options={listed ?? [schema]} />
         )}
       </div>
       {(more.note || more.cut && !filter) && <div className="px-3 py-1.5 border-b border-rule text-caption leading-normal text-edit" role="status">{more.note || <>{more.total === undefined ? `Only the first ${all.length.toLocaleString()} keys` : `${all.length.toLocaleString()} of ${more.total.toLocaleString()} keys`} are listed. The filter searches all of them.</>}</div>}
-      <ObjectTree sid={sid} sort={!!sb.SortColumns} rows={rows} top={filter}>
+      <ObjectTree sid={sid} sort={!!sb.SortColumns} rows={rows} top={filter} onLeave={() => setHeld(null)}>
         {objects.isFetching && <div className="relative h-[2px] -mb-[2px] z-[4] overflow-hidden bg-accent/20 after:absolute after:inset-0 after:w-2/5 after:bg-accent after:animate-slide motion-reduce:after:animate-none motion-reduce:after:w-full motion-reduce:after:opacity-60" role="progressbar" aria-label="Loading objects" />}
         {objects.isLoading && <div className="p-2.5 text-body text-ink-2">Loading objects…</div>}
         {objects.error && <div className="px-3 py-2.5 text-body text-del wrap-anywhere">{objects.error.message} <button className="btn-ghost" onClick={() => objects.refetch()}>Retry</button></div>}
@@ -360,7 +391,7 @@ export function Sidebar({ open, collapsed, head: top, foot, sid, info, meta, onO
           {!info.readOnly && !info.caps.NoDrop && <><button className="btn-ghost btn-danger" onClick={() => bulk('truncate')}>Truncate…</button><button className="btn-ghost btn-danger" onClick={() => bulk('drop')}>Drop…</button></>}<button className="btn-ghost" onClick={() => setMarked(new Map())}>Clear</button></div>}
       </ObjectTree>
       {foot}
-      {tool?.kind === 'export' && <ExportDialog sid={sid} notify={notify} onClose={() => setTool(null)} source={{ mode: 'table', ref: tool.obj, filters: { Filters: [], Or: false }, sort: [], columns: [], limit: 0, offset: 0 }} />}
+      {tool?.kind === 'export' && <ExportDialog sid={sid} dialect={info.caps.Dialect} notify={notify} onClose={() => setTool(null)} source={{ mode: 'table', ref: tool.obj, filters: { Filters: [], Or: false }, sort: [], columns: [], limit: 0, offset: 0 }} />}
       {tool?.kind === 'import' && <ImportDialog sid={sid} table={tool.obj} file={tool.file} notify={notify} onClose={() => setTool(null)} onDone={() => qc.invalidateQueries({ queryKey: ['objects', sid] })} />}
       {create === 'menu' && <TabMenu x={createAt.x} y={createAt.y} label="Create" items={newItems()} onClose={() => setCreate('')} />}
       {create === 'database' && <NewDatabaseDialog noun={info.caps.DatabaseNoun || 'database'} dialect={info.caps.Dialect} onClose={() => setCreate('')} onCreate={(n, opts) => admin('create_database', { Schema: '', Name: n, Kind: '' }, opts)} />}
@@ -387,21 +418,23 @@ export function Sidebar({ open, collapsed, head: top, foot, sid, info, meta, onO
 }
 
 // New database: a name, and the options the engine takes (the terminal's New database form): encoding and collation on PostgreSQL / MySQL,
-// replication strategy and factor on Cassandra.
+// replication strategy and factor on Cassandra, the first collection on MongoDB.
 function NewDatabaseDialog({ noun, dialect, onCreate, onClose }: { noun: string; dialect: string; onCreate: (name: string, opts?: Record<string, string>) => void; onClose: () => void }) {
-  const [name, setName] = useState(''), [enc, setEnc] = useState(''), [col, setCol] = useState(''), [strat, setStrat] = useState('SimpleStrategy'), [repl, setRepl] = useState('1')
-  const sqlOpts = dialect === 'postgres' || dialect === 'mysql', cql = dialect === 'cql'
+  const [name, setName] = useState(''), [enc, setEnc] = useState(''), [col, setCol] = useState(''), [strat, setStrat] = useState('SimpleStrategy'), [repl, setRepl] = useState('1'), [first, setFirst] = useState('')
+  const sqlOpts = dialect === 'postgres' || dialect === 'mysql', cql = dialect === 'cql', mongo = dialect === 'mongo' // MongoDB makes a database with its first collection
+  const ready = !!name.trim() && (!mongo || !!first.trim())
   return (
     <Dialog title={`New ${noun}`} onClose={onClose}>
-      <form onSubmit={(e) => { e.preventDefault(); if (name.trim()) onCreate(name.trim(), sqlOpts ? { encoding: enc.trim(), collation: col.trim() } : cql ? { strategy: strat.trim(), replication: repl.trim() } : undefined) }}>
+      <form onSubmit={(e) => { e.preventDefault(); if (ready) onCreate(name.trim(), mongo ? { collection: first.trim() } : sqlOpts ? { encoding: enc.trim(), collation: col.trim() } : cql ? { strategy: strat.trim(), replication: repl.trim() } : undefined) }}>
         <div className="grid grid-cols-[110px_1fr] gap-x-3 gap-y-2 items-center text-body [&_label]:text-ink-2">
           <label>Name</label><input autoFocus aria-label="Name" value={name} onChange={(e) => setName(e.target.value)} />
+          {mongo && <><label>First collection</label><input aria-label="First collection" placeholder="MongoDB makes the database with it" value={first} onChange={(e) => setFirst(e.target.value)} /></>}
           {sqlOpts && <><label>Encoding</label><input aria-label="Encoding" placeholder="server default, e.g. UTF8" value={enc} onChange={(e) => setEnc(e.target.value)} />
             <label>Collation</label><input aria-label="Collation" placeholder="server default" value={col} onChange={(e) => setCol(e.target.value)} /></>}
           {cql && <><label>Replication strategy</label><input aria-label="Replication strategy" value={strat} onChange={(e) => setStrat(e.target.value)} />
             <label>Replication</label><input aria-label="Replication (factor, or dc1:3,dc2:2)" placeholder="factor, or dc1:3,dc2:2" value={repl} onChange={(e) => setRepl(e.target.value)} /></>}
         </div>
-        <div className="flex justify-end gap-2 mt-[18px]"><button type="button" onClick={onClose}>Cancel</button><button className="btn-primary" type="submit" disabled={!name.trim()}>Preview</button></div>
+        <div className="flex justify-end gap-2 mt-[18px]"><button type="button" onClick={onClose}>Cancel</button><button className="btn-primary" type="submit" disabled={!ready}>Preview</button></div>
       </form>
     </Dialog>
   )

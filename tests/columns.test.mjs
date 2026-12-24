@@ -1,7 +1,7 @@
 // Run: node --test tests/columns.test.mjs
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { columnsIn, moved } from '../src/utils/columns.ts'
+import { columnsIn, derived, gridNames, hiddenWord, mayHide, moved, unreadable } from '../src/utils/columns.ts'
 
 const widths = Array(500).fill(100), lefts = widths.map((_, i) => i * 100)
 
@@ -21,4 +21,17 @@ test('until the view is worked out again, what it shows is drawn', () => {
     for (let i = 0; i < 500; i++) if (lefts[i] < left + width && lefts[i] + 100 > left) assert.ok(drawn.includes(i), `column ${i} at ${left}, ${width} wide`)
   }
   assert.ok(!moved(old, { left: 5100, width: 800 }) && moved(old, { left: 5300, width: 800 }) && moved(old, { left: 4700, width: 800 }) && moved(old, { left: 5000, width: 1200 }))
+})
+
+test('hiding a column does not bring an INVISIBLE one into the grid', () => {
+  assert.deepEqual(gridNames(['ID', 'SECRET', 'late'], [{ Name: 'ID' }, { Name: 'SECRET', Invisible: true }]), ['ID', 'late'])
+})
+
+test('the engines with columns that SELECT * leaves out, and which of those ClickHouse can read', () => {
+  assert.deepEqual(['oracle', 'mysql', 'mssql', 'clickhouse', 'postgres', 'sqlite'].filter((d) => mayHide(d, d)), ['oracle', 'mysql', 'mssql', 'clickhouse'])
+  assert.ok(mayHide('postgres', 'cockroachdb'))
+  assert.deepEqual([hiddenWord('clickhouse'), hiddenWord('mysql')], ['MATERIALIZED and ALIAS', 'INVISIBLE'])
+  const extras = ['MATERIALIZED id * 2', 'ALIAS id', 'EPHEMERAL 0', "COMMENT 'EPHEMERAL '", 'INVISIBLE', undefined]
+  assert.deepEqual(extras.map((Extra) => derived({ Extra })), [true, true, true, false, false, false])
+  assert.deepEqual(extras.map((Extra) => unreadable({ Extra })), [false, false, true, false, false, false])
 })

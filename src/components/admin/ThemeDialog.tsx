@@ -6,7 +6,8 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { api, type Meta } from '../../utils/api'
 import { Dialog } from '../shell/Dialogs'
 import { Icon } from '../shell/Icon'
-import { onAccent, themeStyle } from '../../utils/theme'
+import { pointerMoved } from '../shell/Layer'
+import { onAccent, onCell, themeStyle } from '../../utils/theme'
 
 export function ThemeDialog({ names, value, onPick, onClose }: { names: string[]; value: string; onPick: (name: string) => void; onClose: () => void }) {
   const [q, setQ] = useState(''), [cur, setCur] = useState(value)
@@ -29,7 +30,7 @@ export function ThemeDialog({ names, value, onPick, onClose }: { names: string[]
           <ul ref={list} id="theme-list" role="listbox" aria-label="Themes" className="flex-1 min-h-0 overflow-y-auto overscroll-contain m-0 p-0 list-none">
             {shown.map((n) => (
               <li key={n} id={'theme-' + n} role="option" aria-selected={n === cur} className={`flex items-baseline gap-2 px-2 py-1 rounded-sm cursor-pointer ${n === cur ? 'bg-soft-2 text-ink' : 'text-ink-2 hover:text-ink'}`}
-                onMouseEnter={() => setCur(n)} onClick={() => pick(n)}>
+                onMouseMove={(e) => { if (n !== cur && pointerMoved(e)) setCur(n) }} onClick={() => pick(n)}>
                 <span className="flex-1 min-w-0 truncate font-mono text-small">{n}</span>{n === value && <span className="text-caption text-ink-2">current</span>}
               </li>
             ))}
@@ -43,20 +44,21 @@ export function ThemeDialog({ names, value, onPick, onClose }: { names: string[]
   )
 }
 
-// ThemePreview draws a workspace in the theme named name: the top bar, the sidebar, tabs, a grid with a selected, an
+// ThemePreview draws a workspace in the theme named name: the top bar, the sidebar, tabs, a grid with a selected (the cursor on its name), an
 // edited, an added and a deleted row and a NULL, a SQL statement in the editor's colours, and the status line.
 function ThemePreview({ name }: { name: string }) {
   const t = useQuery({ queryKey: ['theme', name], queryFn: () => api<Meta['theme']>('GET', '/theme?name=' + encodeURIComponent(name)), staleTime: Infinity, placeholderData: keepPreviousData })
   const c = t.data?.Colors ?? {}
-  const style = { ...themeStyle(t.data), ...(c.accent && { '--on-accent': onAccent(c.accent) }), '--sel-fg': c.sel_cell_fg || onAccent(c.cell_selection ?? '') || 'var(--ink)' } as CSSProperties
+  const style = { ...themeStyle(t.data), ...(c.accent && { '--on-accent': onAccent(c.accent) }), '--sel-fg': onCell(c) } as CSSProperties
   const cell = 'px-2 py-[3px] truncate border-r border-b border-[color:var(--grid-line,var(--rule))]'
   const rows: [string, string, string | null, string][] = [
-    ['1', 'Ann', 'ann@x.io', 'bg-[var(--cell-selection,color-mix(in_srgb,var(--accent)_12%,var(--canvas)))] text-[var(--sel-fg)]'],
+    ['1', 'Ann', 'ann@x.io', 'bg-[color-mix(in_srgb,var(--accent)_13%,var(--canvas))]'],
     ['2', 'Bob', null, ''],
     ['3', 'Cleo', 'cleo@x.io', 'bg-[color-mix(in_srgb,var(--edit)_18%,transparent)]'],
     ['4', 'Dan', 'dan@x.io', 'bg-[color-mix(in_srgb,var(--new)_16%,transparent)]'],
     ['5', 'Eve', 'eve@x.io', 'bg-[color-mix(in_srgb,var(--del)_16%,transparent)] line-through text-del'],
   ]
+  const cursor = c.cell_selection ? 'bg-[var(--cell-selection)] text-[var(--sel-fg)] shadow-[inset_0_0_0_1.5px_var(--ink)]' : 'bg-[color-mix(in_srgb,var(--accent)_24%,var(--canvas))] shadow-[inset_0_0_0_1.5px_var(--accent)]' // as in the grid
   return (
     <figure className="m-0 flex flex-col min-h-0 min-w-0" aria-label={`Preview of ${name}`}>
       <div data-theme={t.data?.Name === 'light' ? 'light' : 'dark'} style={style} aria-hidden
@@ -81,7 +83,7 @@ function ThemePreview({ name }: { name: string }) {
             </div>
             <div className="grid grid-cols-[2.5rem_minmax(0,1fr)_minmax(0,1.6fr)] bg-canvas">
               {['id', 'name', 'email'].map((h) => <div key={h} className={`${cell} bg-panel text-ink-2`}>{h}</div>)}
-              {rows.map(([id, n, e, st]) => [id, n, e].map((v, i) => <div key={id + i} className={`${cell} ${st}`}>{v ?? <i className="text-ink-3">NULL</i>}</div>))}
+              {rows.map(([id, n, e, st]) => [id, n, e].map((v, i) => <div key={id + i} className={`${cell} ${id === '1' && i === 1 ? cursor : st}`}>{v ?? <i className="text-ink-3">NULL</i>}</div>))}
             </div>
             <div className="flex-1 min-h-0 bg-[var(--editor-bg,var(--canvas))] border-t border-rule px-3 py-2 whitespace-pre overflow-hidden">
               <div><span className="text-[var(--syn-keyword)]">SELECT</span> name, email <span className="text-[var(--syn-keyword)]">FROM</span> customers</div>

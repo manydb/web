@@ -26,7 +26,7 @@ const colsOf = (l: Cols[]) => l.map(({ data, error, isLoading }) => ({ data, err
 const COLS = 'pl-9 pr-2.5 font-mono text-caption text-ink-2'
 
 // top: when it changes (the filter), the list is another one and starts at its first row
-export function ObjectTree({ sid, sort, rows: given, top, children }: { sid: string; sort: boolean; rows: TreeRow[]; top: string; children?: ReactNode }) {
+export function ObjectTree({ sid, sort, rows: given, top, onLeave, children }: { sid: string; sort: boolean; rows: TreeRow[]; top: string; onLeave: () => void; children?: ReactNode }) {
   const scroller = useRef<HTMLDivElement>(null), list = useRef<HTMLDivElement>(null)
   const open = new Map<string, DbObject>() // a table can be listed twice (Recent and Tables)
   for (const r of given) if (r.cols) open.set(r.cols.Kind + keyOf(r.cols), r.cols)
@@ -114,7 +114,7 @@ export function ObjectTree({ sid, sort, rows: given, top, children }: { sid: str
     rowAt(i)?.focus()
   }
   return (
-    <div ref={scroller} className="relative overflow-auto flex-1 pt-1 pb-3 [overflow-anchor:none]" role="tree" aria-label="Objects">
+    <div ref={scroller} className="relative overflow-auto flex-1 pt-1 pb-3 [overflow-anchor:none]" role="tree" aria-label="Objects" onMouseLeave={onLeave}>
       {children}
       <div ref={list} className="relative" style={{ height: virt.getTotalSize() }} onKeyDown={onKeyDown} onFocus={(e) => setFocused(rows[indexOf(e.target)]?.key ?? '')}>
         {drawn.map((v) => {

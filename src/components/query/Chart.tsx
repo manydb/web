@@ -2,20 +2,20 @@
 import { useCallback, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { api, saveBlob } from '../../utils/api'
-import { axisLabels } from '../../utils/axis'
+import { axisLabels, scaleRoom, valueScale } from '../../utils/axis'
 import { ask } from '../shell/Dialogs'
 import { msg } from '../shell/ui'
 
 export type Series = { kind: string; labels: string[]; values: number[]; series?: { name: string; values: number[] }[] }
 
-export function ChartView({ stmt, columns, cells, notify }: { stmt: string; columns: string[]; cells: (string | null)[][]; notify?: (m: string) => void }) {
+export function ChartView({ sid, stmt, columns, cells, notify }: { sid: string; stmt: string; columns: string[]; cells: (string | null)[][]; notify?: (m: string) => void }) {
   const [kind, setKind] = useState('')
   const q = useQuery({ queryKey: ['chart', stmt, columns, cells, kind], queryFn: () => api<Series>('POST', '/chart', { Stmt: stmt, Kind: kind, Columns: columns, Cells: cells }), gcTime: 0 })
   const s = q.data
   const kinds = ['bar', 'line', 'pie']
   const addToBoard = async () => {
     const name = await ask('Metrics board name'); if (!name) return
-    try { await api('POST', '/boards', { Name: name, Query: stmt, Kind: kind || s?.kind }); notify?.(`Added to board ${name}`) } catch (e) { notify?.(msg(e)) }
+    try { await api('POST', '/boards', { Name: name, Query: stmt, Kind: kind || s?.kind, Sid: sid }); notify?.(`Added to board ${name}`) } catch (e) { notify?.(msg(e)) }
   }
   const box = useRef<HTMLDivElement>(null)
   // PNG: the SVG is drawn into a canvas with the CSS variables resolved (an image cannot see the page's :root); a pie is a list of bars, so it is drawn directly.
@@ -39,7 +39,7 @@ export function ChartView({ stmt, columns, cells, notify }: { stmt: string; colu
     } catch (e) { notify?.(msg(e)) }
   }
   return (
-    <div className="flex-1 min-h-0 flex flex-col overflow-auto px-2.5 py-2" ref={box}>
+    <div className="flex-1 min-h-30 flex flex-col overflow-auto px-2.5 py-2" ref={box}>
       <div className="flex-none flex flex-wrap items-center gap-2 mb-5" role="group" aria-label="Chart type"><div className="seg">{kinds.map((k) => <button key={k} aria-pressed={(kind || s?.kind) === k} onClick={() => setKind(k)}>{k}</button>)}</div>
         {s && s.values.length > 0 && <><button className="ml-auto" onClick={savePng}>Save as PNG</button><button onClick={addToBoard}>Add to Metrics Board</button></>}</div>
       {q.error && <div className="text-del text-body">{q.error.message}</div>}
@@ -68,11 +68,11 @@ export function Plot({ s, fill }: { s: Series; fill?: boolean }) {
 
 const fmt = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(2))
 const cut = (l: string, n = 12) => (l.length > n ? l.slice(0, n - 1) + '…' : l)
-const H = 240, PAD = 40, LEFT = 18, FONT = 11, CH = 7 // H: the least height. PAD: the room under the baseline, and left of a line for its scale. LEFT: left of the bars, which carry their values. CH: the width of one character of a label at FONT
+const H = 240, PAD = 40, LEFT = 18, FONT = 11, CH = 7 // H: the least height. PAD: the room under the baseline, and the least left of a line for its scale. LEFT: left of the bars, which carry their values. CH: the width of one character of a label at FONT
 // a label on the chart. The class sizes it on the page; the fontSize attribute it outranks is for the saved PNG, which has no stylesheet
 const LABEL = { className: 'font-mono text-caption', fontSize: FONT, fill: 'var(--ink-2)' }
-// a bar: its top corners are rounded, its foot stands square on the baseline
-const bar = (x: number, y: number, w: number, h: number) => { const r = Math.min(3, w / 2, h); return `M${x} ${y + h}V${y + r}Q${x} ${y} ${x + r} ${y}H${x + w - r}Q${x + w} ${y} ${x + w} ${y + r}V${y + h}Z` }
+// a bar: its top corners are rounded, its foot stands square on the zero line. h below zero: it hangs from the line, rounded at its lower end
+const bar = (x: number, zero: number, w: number, h: number) => { const r = Math.min(3, w / 2, Math.abs(h)), y = zero - h, q = h < 0 ? y - r : y + r; return `M${x} ${zero}V${q}Q${x} ${y} ${x + r} ${y}H${x + w - r}Q${x + w} ${y} ${x + w} ${q}V${zero}Z` }
 // several y columns: the first keeps the accent, the others step around the hue wheel
 const hueOf = (i: number) => (i === 0 ? 'var(--accent)' : `hsl(${(i * 67 + 200) % 360} 55% 58%)`)
 const many = (s: Series) => (s.series && s.series.length > 1 ? s.series : [{ name: '', values: s.values }])
@@ -84,40 +84,42 @@ function Legend({ list }: { list: { name: string }[] }) {
 
 function Columns({ s, W, H, ch }: { s: Series; W: number; H: number; ch: number }) {
   const list = many(s), n = s.labels.length || s.values.length
-  const max = Math.max(...list.flatMap((x) => x.values), 0) || 1, gw = (W - LEFT) / n, gap = Math.min(14, gw * 0.23), bw = Math.max((gw - gap) / list.length, 1), axis = axisLabels(s.labels, gw / ch)
+  const all = list.flatMap((x) => x.values), { y } = valueScale(all, 14, H - PAD - (list.length === 1 && all.some((v) => v < 0) ? 14 : 0)) // 14: the room of a value over its bar, or under a negative one
+  const gw = (W - LEFT) / n, gap = Math.min(14, gw * 0.23), bw = Math.max((gw - gap) / list.length, 1), axis = axisLabels(s.labels, gw / ch)
   return (
     <div><Legend list={list} />
     <svg viewBox={`0 0 ${W} ${H}`} width={W} height={H} className="block overflow-visible" role="img" aria-label="Bar chart">
       {s.labels.map((label, i) => (
         <g key={i}>
           {list.map((ser, k) => {
-            const v = ser.values[i] ?? 0, h = (Math.max(v, 0) / max) * (H - PAD - 14), x = LEFT + i * gw + gap / 2 + k * bw
+            const v = ser.values[i] ?? 0, x = LEFT + i * gw + gap / 2 + k * bw
             return <g key={k}><title>{`${label}${ser.name ? ' / ' + ser.name : ''}: ${fmt(v)}`}</title>
-              <path d={bar(x, H - PAD - h, bw, h)} fill={hueOf(k)} />
-              {list.length === 1 && fmt(v).length * ch <= gw && <text x={x + bw / 2} y={H - PAD - h - 5} textAnchor="middle" {...LABEL}>{fmt(v)}</text>}</g>
+              <path d={bar(x, y(0), bw, y(0) - y(v))} fill={hueOf(k)} />
+              {list.length === 1 && fmt(v).length * ch <= gw && <text x={x + bw / 2} y={y(v) + (v < 0 ? 13 : -5)} textAnchor="middle" {...LABEL}>{fmt(v)}</text>}</g>
           })}
           <text x={LEFT + i * gw + gw / 2} y={H - 20} textAnchor="middle" {...LABEL}>{axis[i]}</text>
         </g>
       ))}
-      <line x1={LEFT} x2={W} y1={H - PAD} y2={H - PAD} stroke="var(--rule-2)" />
+      <line x1={LEFT} x2={W} y1={y(0)} y2={y(0)} stroke="var(--rule-2)" />
     </svg></div>
   )
 }
 
 function Line({ s, W, H, ch }: { s: Series; W: number; H: number; ch: number }) {
   const list = many(s), all = list.flatMap((x) => x.values), n = s.labels.length || s.values.length
-  const max = Math.max(...all, 0) || 1, min = Math.min(...all, 0), span = max - min || 1
-  const step = n > 1 ? (W - PAD - 10) / (n - 1) : 0, axis = axisLabels(s.labels, (step || W) / ch)
-  const pt = (v: number, i: number) => [PAD + i * step, H - PAD - ((v - min) / span) * (H - PAD - 14)]
+  const { min, max, y } = valueScale(all, 14, H - PAD)
+  const left = scaleRoom([fmt(max), fmt(min)], ch, PAD)
+  const step = n > 1 ? (W - left - 10) / (n - 1) : 0, axis = axisLabels(s.labels, (step || W) / ch)
+  const pt = (v: number, i: number) => [left + i * step, y(v)]
   return (
     <div><Legend list={list} />
     <svg viewBox={`0 0 ${W} ${H}`} width={W} height={H} className="block overflow-visible" role="img" aria-label="Line chart">
-      <line x1={PAD} x2={W} y1={H - PAD} y2={H - PAD} stroke="var(--rule-2)" />
+      <line x1={left} x2={W} y1={y(0)} y2={y(0)} stroke="var(--rule-2)" />
       {list.map((ser, k) => <g key={k}>
         <polyline fill="none" stroke={hueOf(k)} strokeWidth="2" points={ser.values.map((v, i) => pt(v, i).join(',')).join(' ')} />
         {ser.values.map((v, i) => { const [x, y] = pt(v, i); return <g key={i}><title>{`${s.labels[i]}${ser.name ? ' / ' + ser.name : ''}: ${fmt(v)}`}</title><circle cx={x} cy={y} r={step < 10 ? 1.5 : 3} fill={hueOf(k)} /></g> })}</g>)}
       {axis.map((l, i) => l && <text key={i} x={Math.min(pt(0, i)[0], W - (l.length * ch) / 2)} y={H - 20} textAnchor="middle" {...LABEL}>{l}</text>)}
-      <text x="2" y="12" {...LABEL}>{fmt(max)}</text><text x="2" y={H - PAD} {...LABEL}>{fmt(min)}</text>
+      <text x="2" y="12" {...LABEL}>{fmt(max)}</text><text x="2" y={H - PAD} {...LABEL}>{fmt(min)}</text>{min < 0 && y(0) > 28 && y(0) < H - PAD - 14 && <text x="2" y={y(0) + 4} {...LABEL}>0</text>}
     </svg></div>
   )
 }

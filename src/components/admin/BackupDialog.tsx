@@ -6,11 +6,12 @@ import { CHECK, FIELD, GROUP, HINT, LABEL, STACK } from '../tools/form'
 import { Dialog, GateFields, On, confirm } from '../shell/Dialogs'
 import { Select } from '../shell/Select'
 import { askNotify, desktopNotify } from '../../utils/theme'
-import { commonBackupOptions, extraArgs, type BackupOption } from '../../utils/backup'
+import { BACKUP_TOOLS, commonBackupOptions, extraArgs, extraExample, plainName, restoreQuestion, type BackupOption } from '../../utils/backup'
 import { enterSubmits } from '../../utils/forms'
 import { ACTIONS, ROW, msg } from '../shell/ui'
-import { whereIs } from '../../utils/showing'
-import { visible } from '../../utils/visible'
+import { showing, whereIs } from '../../utils/showing'
+import { Sql } from '../shell/Sql'
+import { written } from '../../utils/written'
 
 type Review = { display: string; tool: { Name: string; Path?: string; Found: boolean }; gate?: Gate; levelLabel: string; job?: string; exists?: boolean; create?: { Text: string }[] }
 
@@ -40,13 +41,13 @@ export function BackupDialog({ sid, info, restore, onClose, notify }: { sid: str
   }, [common.data, common.isPlaceholderData])
   const [job, setJob] = useState<{ id: string; data: Job } | null>(null)
   // what was chosen last time on this connection (remembered by the server, shared with the terminal UI)
-  const last = useQuery({ queryKey: ['backup-options', info.name], queryFn: () => api<{ options: Record<string, string> }>('GET', '/state/backup-options' + qs({ conn: info.name })), gcTime: 0 })
+  const last = useQuery({ queryKey: ['backup-options', info.name], queryFn: () => api<{ options: Record<string, string> }>('GET', '/state/backup-options' + qs({ conn: info.name, session: sid })), gcTime: 0 })
   const used = useRef(false)
   useEffect(() => {
     const o = last.data?.options; if (!o || used.current) return
     used.current = true
     const p = restore ? 'restore.' : 'backup.' // the terminal UI's keys
-    if (o[p + 'file']) setFile(o[p + 'file'])
+    if (plainName(o[p + 'file'])) setFile(o[p + 'file'])
     if (o[p + 'location']) setFile(o[p + 'location'])
     setGzip(o[p + 'gzip'] === 'true'); if (o[p + 'format']) setFormat(o[p + 'format']); setDataOnly(o[p + 'data'] === 'true'); setSchemaOnly(o[p + 'schema'] === 'true')
   }, [last.data])
@@ -56,13 +57,16 @@ export function BackupDialog({ sid, info, restore, onClose, notify }: { sid: str
   const path = `/sessions/${sid}/${restore ? 'restore' : 'backup'}`
   const opts = info.caps.Dialect === 'postgres' || info.caps.Dialect === 'mysql'
   const body = server ? { File: file, ...(restore && newDb && dbName.trim() ? { NewDatabase: dbName.trim() } : {}) } : { File: file, filename: pattern.trim() || undefined, extra: extraArgs(ticked, extra), Gzip: gzip, Format: format, DataOnly: dataOnly, SchemaOnly: schemaOnly, ...(restore && newDb && dbName.trim() ? { NewDatabase: dbName.trim(), CreateOpts: opts ? { encoding: enc.trim(), collation: col.trim() } : undefined } : {}) }
+  const asks = JSON.stringify(body), asksNow = useRef(asks); asksNow.current = asks
   const call = async (run: boolean) => {
     setErr('')
     if (run && !restore && rev?.exists && !(await confirm('That backup file already exists in the backups folder. Overwrite it?', undefined, 'Overwrite'))) return
+    const q = restoreQuestion(info.name, showing(sid)?.database ?? info.database, newDb ? dbName.trim() : '', !!server)
+    if (run && restore && !(await confirm(q.title, [...(q.note ? [q.note, ''] : []), ...(rev?.create?.length ? [`First creates database ${dbName.trim()}:`, ...rev.create.map((c) => c.Text), ''] : []), rev?.display ?? ''].join('\n'), 'Restore'))) return // it overwrites data: asked like the terminal does, whichever key or button got here
     if (run) askNotify()
     try {
       const r = await api<Review>('POST', path, { ...body, Run: run, Confirmed: run, Password: password })
-      if (!run) return setRev(r)
+      if (!run) return asksNow.current === asks ? setRev(r) : undefined // the form was changed meanwhile: this is not the command it runs now
       setJob({ id: r.job!, data: { done: false, error: '', lines: [] } as unknown as Job })
     } catch (e) { setErr(msg(e)); if (e instanceof ApiError && e.status === 409 && e.body.gate) setRev((v) => v && { ...v, gate: e.body.gate }) }
   }
@@ -72,7 +76,7 @@ export function BackupDialog({ sid, info, restore, onClose, notify }: { sid: str
     watchJob(sid, id, (d) => setJob({ id, data: d }), ac.signal).then((d) => {
       const m = d.error ? `${restore ? 'Restore' : 'Backup'} failed: ${d.error}` : `${restore ? 'Restore' : 'Backup'} finished`
       notify(m); desktopNotify(m)
-      if (restore) for (const k of ['objects', 'schemas', 'cols']) qc.invalidateQueries({ queryKey: [k, sid] }) // also after an error: a part may be there
+      if (restore) { for (const k of ['objects', 'schemas', 'cols']) qc.invalidateQueries({ queryKey: [k, sid] }); written({ sid, tables: null }) } // also after an error: a part may be there
       api<Job>('GET', `/sessions/${sid}/jobs/${id}`).then((j) => j.file && setJob({ id, data: { ...d, file: j.file } })).catch(() => {}) // the finished job names its file
     }).catch((e) => { if (!ac.signal.aborted) setErr(msg(e)) })
     return () => ac.abort()
@@ -93,7 +97,7 @@ export function BackupDialog({ sid, info, restore, onClose, notify }: { sid: str
             {!restore && <label className="flex items-center gap-1.5"><input type="checkbox" checked={schemaOnly} onChange={(e) => { setSchemaOnly(e.target.checked); setRev(null) }} />schema only</label>}
           </div></div>}
           {restore && <div>
-            <label className={CHECK}><input type="checkbox" checked={newDb} onChange={(e) => { setNewDb(e.target.checked); setRev(null) }} />{server ? 'Restore into a new database' : 'Restore into a new database, created first'}</label>
+            <label className={CHECK}><input type="checkbox" checked={newDb} onChange={(e) => { setNewDb(e.target.checked); setRev(null) }} />{server || info.driver === 'mongodb' ? 'Restore into a new database' : 'Restore into a new database, created first' /* mongorestore makes it */}</label>
             {server && !newDb && <div className={HINT}>The restore goes into a new database first; only once it worked is the current one renamed aside (kept) and replaced.</div>}
             {newDb && <div className={`${CHECK} flex-wrap [&>input]:flex-1 [&>input]:min-w-[15em] [&>input:first-child]:basis-full`}><input aria-label="New database name" placeholder="new database name" value={dbName} onChange={(e) => { setDbName(e.target.value); setRev(null) }} />
               {opts && !server && <><input aria-label="Encoding" placeholder="encoding (optional)" value={enc} onChange={(e) => { setEnc(e.target.value); setRev(null) }} /><input aria-label="Collation" placeholder="collation (optional)" value={col} onChange={(e) => { setCol(e.target.value); setRev(null) }} /></>}</div>}
@@ -102,15 +106,15 @@ export function BackupDialog({ sid, info, restore, onClose, notify }: { sid: str
           {!!common.data?.options.length && <fieldset className="min-w-0 mt-4"><legend className={`${GROUP} mb-1.5`}>Common options</legend>
             {restore && info.driver === 'postgres' && !byFile && <div className="text-ink-2 text-small mb-1.5">Pick a file to see its tool's options (psql for .sql, pg_restore for an archive).</div>}
             <div className="flex flex-col gap-1.5">{common.data.options.map((o) => <label key={o.Flag} className="flex items-start gap-2" title={o.Desc}><input type="checkbox" className="mt-[3px] flex-none" checked={ticked.includes(o.Flag)} onChange={(e) => { setTicked(e.target.checked ? [...ticked, o.Flag] : ticked.filter((x) => x !== o.Flag)); setRev(null) }} /><code className="flex-none text-small">{o.Flag}</code><span className="text-small text-ink-2">{o.Desc}</span></label>)}</div></fieldset>}
-          <div className={`${ROW} mt-3`}><label className={LABEL} htmlFor="backup-extra">Extra options</label><input id="backup-extra" className={FIELD} placeholder="--no-comments --lock-wait-timeout=5" value={extra} onChange={(e) => { setExtra(e.target.value); setRev(null) }} /></div>
+          <div className={`${ROW} mt-3`}><label className={LABEL} htmlFor="backup-extra">Extra options</label><input id="backup-extra" className={FIELD} placeholder={restore && info.driver === 'postgres' && !byFile ? '' : extraExample(common.data)} value={extra} onChange={(e) => { setExtra(e.target.value); setRev(null) }} /></div>
           {!!common.data?.extra.length && <div className={HINT}>Also accepted: <code>{common.data.extra.map((x, i) => <Fragment key={x}>{i ? ' ' : ''}<span className="whitespace-nowrap">{x}</span></Fragment>)}</code></div>}</>}
           {rev && (
             <div className="mt-3">
               {restore && <On sid={sid} text={newDb ? `Into the new database ${dbName} on ${info.name}` : `Into ${whereIs(sid, '')}`} />}
-              {rev.create && rev.create.length > 0 && <><div className="text-ink-2 mb-1">First this is sent to the server:</div><pre className="wrap-anywhere">{visible(rev.create.map((c) => c.Text).join('\n'))}</pre></>}
+              {rev.create && rev.create.length > 0 && <><div className="text-ink-2 mb-1">First this is sent to the server:</div><pre className="wrap-anywhere"><Sql sid={sid} text={rev.create.map((c) => c.Text).join('\n')} /></pre></>}
               {!rev.tool.Found && <div className="text-del">{rev.tool.Name || 'The backup tool'} {rev.tool.Path ? `was not found at ${rev.tool.Path}` : 'is not on PATH'}. Install it, or set its path.</div>}
               {rev.tool.Found && rev.tool.Path && <div className="text-ink-2 text-small my-2">Tool: <span className="font-mono">{rev.tool.Path}</span></div>}
-              {rev.display && <><div className="text-ink-2 mb-1">{server ? 'The server runs:' : 'This will run:'}</div><pre className="wrap-anywhere">{visible(rev.display)}</pre></>}
+              {rev.display && <><div className="text-ink-2 mb-1">{server ? 'The server runs:' : 'This will run:'}</div><pre className="wrap-anywhere"><Sql sid={sid} text={rev.display} /></pre></>}
               {rev.display && rev.gate && <GateFields gate={rev.gate} label={rev.levelLabel} password={password} setPassword={setPassword} onEnter={() => call(true)} />}
             </div>
           )}
@@ -142,13 +146,11 @@ export function BackupDialog({ sid, info, restore, onClose, notify }: { sid: str
 }
 
 // Where this connection's dump and restore programs are, instead of looking them up on PATH. Saved on the connection.
-const TOOLS: Record<string, string[]> = { postgres: ['pg_dump', 'pg_restore', 'psql'], mysql: ['mysqldump', 'mysql'], mariadb: ['mariadb-dump', 'mariadb', 'mysqldump', 'mysql'], clickhouse: ['clickhouse-client'], mongo: ['mongodump', 'mongorestore'], redis: ['redis-cli'] }
-
 function ToolPathsDialog({ info, onClose, onSaved }: { info: SessionInfo; onClose: () => void; onSaved: () => void }) {
   const conns = useQuery({ queryKey: ['conns-tools'], queryFn: () => api<Connection[]>('GET', '/connections'), gcTime: 0 })
   const [vals, setVals] = useState<Record<string, string>>({}), [err, setErr] = useState('')
   const mine = conns.data?.find((c) => c.Name === info.name)
-  const names = TOOLS[info.driver] ?? []
+  const names = BACKUP_TOOLS[info.driver] ?? []
   useEffect(() => { if (mine) setVals({ ...mine.Tools }) }, [mine?.Name, JSON.stringify(mine?.Tools)]) // eslint-disable-line react-hooks/exhaustive-deps -- newer paths saved elsewhere replace the stale copy
   const save = async () => {
     const tools = Object.fromEntries(Object.entries(vals).filter(([k, v]) => names.includes(k) && v.trim()).map(([k, v]) => [k, v.trim()]))

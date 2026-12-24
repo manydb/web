@@ -6,6 +6,7 @@ import { Dialog, confirm } from '../shell/Dialogs'
 import { Select } from '../shell/Select'
 import { ACTIONS } from '../shell/ui'
 import { PICK } from './ledger'
+import { MAX_FILE, hexOfBytes } from '../../utils/binary'
 
 // Set Value menu: EMPTY / NULL / DEFAULT / NOW(), a date, or a file. Cells of binary columns travel as \x<hex> text (db.FormatValue), so a file is sent that way on PostgreSQL.
 // shortcut: on other engines a file that is not valid UTF-8 text is also sent as \x<hex>, which they store as text; native binary literals are the upgrade.
@@ -32,8 +33,8 @@ export function SetValueDialog({ sid, schema, col, columns, rows = 1, dialect, o
     let text: string | null = null
     if (dialect !== 'postgres') { try { text = new TextDecoder('utf-8', { fatal: true }).decode(b) } catch { /* binary */ } }
     if (text !== null) return onPick(text)
-    if (b.length > 8 << 20) return setErr('That file is larger than 8 MB')
-    onPick('\\x' + Array.from(b, (x) => x.toString(16).padStart(2, '0')).join(''))
+    if (b.length > MAX_FILE) return setErr('That file is larger than 8 MB')
+    onPick('\\x' + hexOfBytes(b, ''))
   }
   return (
     <Dialog title={`Set value of ${c}`} onClose={onClose}>

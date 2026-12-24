@@ -53,6 +53,18 @@ export function display(k: string): string {
   return parts.map((p) => ({ ctrl: 'C-', alt: 'M-', shift: 'S-' })[p] ?? '').join('') + last
 }
 
+// panelKeys is what the panel after the prefix lists: the focused pane's keys, then the global ones, each by description, with the nine
+// tab keys as one entry. The same as whichKey in the engine's internal/ui/app.go.
+export type PanelKey = { key: string; desc: string; action: string }
+export function panelKeys(list: Binding[]): { pane: PanelKey[]; global: PanelKey[] } {
+  const pane: PanelKey[] = [], global: PanelKey[] = []
+  for (const b of list) if (!b.Action.startsWith('tab_')) (b.Context === 'global' ? global : pane).push({ key: display(b.Key), desc: b.Desc, action: b.Action })
+  const tab = list.find((b) => b.Action.startsWith('tab_'))
+  if (tab) global.push({ key: '1-9', desc: 'go to tab', action: tab.Action })
+  const byDesc = (a: PanelKey, b: PanelKey) => (a.desc < b.desc ? -1 : a.desc > b.desc ? 1 : 0)
+  return { pane: pane.sort(byDesc), global: global.sort(byDesc) }
+}
+
 // isPrintable: a single character with no ctrl or alt, which is what a text field types.
 export const isPrintable = (k: string): boolean => [...k].length === 1
 
@@ -107,17 +119,55 @@ export class Machine {
 
 // keysLocked: the lock screen is up (Lock sets data-locked), so no shortcut may run, whatever order the listeners were added in.
 export const keysLocked = (): boolean => typeof document !== 'undefined' && !!document.documentElement.dataset.locked
+// No key reaches what is open behind it either (dialogs, menus and the palette hear Escape on the window): this listener is added as the
+// page loads, before any of theirs. The lock screen's own fields need the browser's default only. A key pressed on nothing, or on what
+// was focused behind the lock, does nothing at all; Tab may still find the way back to the passcode.
+if (typeof window !== 'undefined') window.addEventListener('keydown', (e) => {
+  if (!keysLocked()) return
+  e.stopImmediatePropagation()
+  const el = e.target as Element
+  if (e.key !== 'Tab' && (el === document.body || el.closest?.('[inert]'))) e.preventDefault()
+}, true)
+
+// raiseModal: a dialog, the palette or a menu is open until the answer is called. Every key is for it, as in the terminal, where nothing
+// behind an open dialog reacts: no shortcut runs (modalOpen), and a prefix pressed before it opened is forgotten (MODAL).
+// One that a tab in the background shows (a query there is slow) is not on the screen, and does not count.
+const modals = new Set<{ el: Element | null }>()
+export const MODAL = 'manydb:modal'
+export const modalOpen = () => [...modals].some((m) => !!m.el?.getClientRects().length)
+export function raiseModal(el: Element | null): () => void {
+  const me = { el }
+  modals.add(me)
+  if (modalOpen()) window.dispatchEvent(new Event(MODAL))
+  return () => { modals.delete(me) }
+}
+// The prefix is not left to the browser there: Ctrl+D would open its bookmark dialog.
+export function keyForModal(e: KeyboardEvent, k: string, prefix: string): boolean {
+  if (!modalOpen()) return false
+  if (k === prefix) e.preventDefault()
+  return true
+}
 
 // contextOf finds the focused TUI context from the DOM: the nearest data-ctx around the focused element,
 // else around the last thing clicked (grid cells are not focusable), else global.
 let lastClick: Element | null = null
 if (typeof window !== 'undefined') window.addEventListener('pointerdown', (e) => { lastClick = e.target as Element }, true)
-export function contextOf(): string {
+export function contextOf(): string { return focusedPane()?.getAttribute('data-ctx') || 'global' }
+function focusedPane(): Element | null {
   for (const el of [document.activeElement, lastClick]) {
-    const c = el?.closest?.('[data-ctx]')?.getAttribute('data-ctx')
-    if (c && document.contains(el!)) return c
+    const p = el?.closest?.('[data-ctx]')
+    if (p?.getAttribute('data-ctx') && document.contains(el!)) return p
   }
-  return 'global'
+  return null
+}
+
+// The actions of the editor's keys that the query builder has too: it counts as an editor, where the keys go, but has no text to
+// search, comment or format. It names them in data-offers; the terminal has the same list (builderKeys in internal/ui/tab_builder.go).
+export const BUILDER_KEYS = 'run_current run_all cancel_query set_limit'
+// offered tells for the focused pane which bindings the help and the panel after the prefix list.
+export function offered(): (b: Binding) => boolean {
+  const pane = focusedPane(), ctx = pane?.getAttribute('data-ctx'), only = pane?.getAttribute('data-offers')?.split(' ')
+  return (b) => !only || b.Context !== ctx || only.includes(b.Action)
 }
 
 // moveFocus moves keyboard focus to the nearest visible data-ctx region in a direction (sidebar, editor, results, grid, row detail, console).
@@ -136,9 +186,42 @@ export function moveFocus(dir: 'left' | 'right' | 'up' | 'down'): boolean {
     if (sc < score) { score = sc; best = el }
   }
   if (!best) return false
-  const target = best.matches('[tabindex]') ? best : best.querySelector<HTMLElement>('[data-sb-item][aria-current=true]') ?? best.querySelector<HTMLElement>('[data-sb-item]') // the list, as in the terminal
-    ?? best.querySelector<HTMLElement>('.cm-content, input, textarea, [tabindex="0"]:not([role=separator]), button') // not the handle that resizes the pane
+  const target = targetIn(best)
   if (!target) return false
   target.focus(); lastClick = target
   return true
+}
+
+// targetIn is the element of a region that takes the focus for it.
+const targetIn = (el: HTMLElement) => el.matches('[tabindex]') ? el : el.querySelector<HTMLElement>('[data-sb-item][aria-current=true]') ?? el.querySelector<HTMLElement>('[data-sb-item]') // the list, as in the terminal
+  ?? el.querySelector<HTMLElement>('.cm-content, input, textarea, [tabindex="0"]:not([role=separator]), button') // not the handle that resizes the pane
+
+// A tab remembers which of its regions had the focus (the editor or the result), so coming back to its pane by key goes there, as in the terminal.
+const lastIn = new WeakMap<Element, Element>()
+export function noteFocus(tab: Element, el: Element) { if (tab.contains(el) && el.closest('[data-ctx]')) lastIn.set(tab, el) }
+
+// focusTab moves the keyboard focus into a tab (or an empty pane), unless it is in there already.
+// A table that is still loading has no region yet: the focus goes on to it once it is drawn, unless it has moved by then.
+export function focusTab(tab: HTMLElement) {
+  if (tab.contains(document.activeElement)) return
+  enter(tab)
+  const at = document.activeElement
+  if (regionsOf(tab).length) return
+  const drawn = new MutationObserver(() => {
+    const here = document.activeElement
+    if (tab.isConnected && (here === at || here === document.body) && !tab.hidden) { if (!regionsOf(tab).length) return; enter(tab) }
+    drawn.disconnect()
+  })
+  drawn.observe(tab, { childList: true, subtree: true })
+}
+const regionsOf = (tab: Element) => [...tab.querySelectorAll<HTMLElement>('[data-ctx]')].filter((el) => el.getClientRects().length > 0 && !/^(filterbar|find)$/.test(el.dataset.ctx!))
+function enter(tab: HTMLElement) {
+  const seen = (el: Element) => el.getClientRects().length > 0, was = lastIn.get(tab)
+  const target = was && tab.contains(was) && seen(was) ? was as HTMLElement : targetIn(regionsOf(tab)[0] ?? tab)
+  target?.focus()
+  if (!target || document.activeElement !== target) { // nothing in there takes the focus just now: the tab itself, and only for this once, or every click beside a control would focus it
+    tab.tabIndex = -1; tab.focus()
+    tab.addEventListener('blur', () => tab.removeAttribute('tabindex'), { once: true })
+  }
+  lastClick = document.activeElement
 }

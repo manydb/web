@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { Select } from '../shell/Select'
+import { Sql } from '../shell/Sql'
 import { forThisTab } from '../../utils/links'
 import { api, recentKey, type Filter, type FilterSet, type ObjRef } from '../../utils/api'
 import { cleaned as clean, noValue, RAW } from '../../utils/filters'
 import { copyText } from '../../utils/copy'
+import { latest } from '../../utils/latest'
 import { Icon } from '../shell/Icon'
 import { PICK } from './ledger'
 
@@ -20,12 +22,16 @@ export function FilterBar({ sid, obj, value, columns, operators, onApply, onExpo
   const row = useRef(0) // the filter row last focused: add-as-copy copies it
   const set = (i: number, p: Partial<Filter>) => setDraft({ ...draft, Filters: draft.Filters.map((f, j) => (j === i ? { ...f, ...p } : f)) })
   const [sql, setSql] = useState<{ text: string; err?: boolean } | null>(null) // filter_sql: the WHERE the filters make
+  const asked = useRef(latest()) // the SQL of filters that were replaced meanwhile is not shown
   const showSql = async () => {
-    try { setSql({ text: (await api<{ where: string }>('POST', `/sessions/${sid}/filters/sql`, { Ref: obj, Filters: cleaned() })).where }) } catch (e) { setSql({ text: e instanceof Error ? e.message : String(e), err: true }) }
+    const wanted = asked.current.start()
+    let is: { text: string; err?: boolean }
+    try { is = { text: (await api<{ where: string }>('POST', `/sessions/${sid}/filters/sql`, { Ref: obj, Filters: cleaned() })).where } } catch (e) { is = { text: e instanceof Error ? e.message : String(e), err: true } }
+    if (wanted()) setSql(is)
   }
   // the applied filters changed, here or elsewhere (quick filter, a saved view): show them. The inputs stay, so Enter keeps the focus in the bar
   const shownAs = JSON.stringify(value), wasShown = useRef(shownAs)
-  useEffect(() => { if (wasShown.current !== shownAs) { wasShown.current = shownAs; setDraft(start()); setSql(null) } }, [shownAs]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (wasShown.current !== shownAs) { wasShown.current = shownAs; setDraft(start()); setSql(null); asked.current.start() } }, [shownAs]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!active) return // hidden tabs stay mounted; only the visible one answers
     const h = (e: Event) => {
@@ -71,7 +77,7 @@ export function FilterBar({ sid, obj, value, columns, operators, onApply, onExpo
           )}
           {!noValue(f.Op) || f.Column === RAW ? (
             // on a phone the value has a line of its own, under the column and the operator
-            <input className={`fb-value flex-1 min-w-0 ${f.Column === RAW ? 'max-w-[420px]' : 'max-w-[260px]'} max-[760px]:ml-5 max-[760px]:max-w-none max-[760px]:basis-[calc(100%-56px)]`} aria-label="Filter value" value={f.Value} placeholder={f.Column === RAW ? 'e.g. age > 30 AND active' : 'value'} onChange={(e) => set(i, { Value: e.target.value, Enabled: true })} />
+            <input className={`fb-value flex-1 min-w-0 ${f.Column === RAW ? 'max-w-[420px]' : 'max-w-[260px]'} max-[760px]:ml-5 max-[760px]:max-w-none max-[760px]:basis-[calc(100%-56px)]`} aria-label="Filter value" dir={f.Column === RAW ? undefined : 'auto'} value={f.Value} placeholder={f.Column === RAW ? 'e.g. age > 30 AND active' : 'value'} onChange={(e) => set(i, { Value: e.target.value, Enabled: true })} />
           ) : <span className="flex-1 min-w-0 max-w-[260px] max-[760px]:hidden" />}
           <button className="btn-ghost btn-icon hover:text-del" aria-label="Remove this filter" title="Remove this filter" onClick={() => setDraft({ ...draft, Filters: draft.Filters.filter((_, j) => j !== i) })}><Icon n="x" /></button>
         </div>
@@ -92,7 +98,7 @@ export function FilterBar({ sid, obj, value, columns, operators, onApply, onExpo
         </div>
       </div>
       {sql && <div className="flex items-start gap-2 border border-rule bg-canvas p-2 rounded-md motion-safe:animate-rise" role="status" aria-label="Generated WHERE clause">
-        <pre className={`flex-1 min-w-0 m-0 py-1 whitespace-pre-wrap wrap-anywhere text-small ${sql.err ? 'text-del' : ''}`}>{sql.err ? sql.text : sql.text ? 'WHERE ' + sql.text : 'No active filters: no WHERE clause.'}</pre>
+        <pre className={`flex-1 min-w-0 m-0 py-1 whitespace-pre-wrap wrap-anywhere text-small ${sql.err ? 'text-del' : ''}`}>{sql.err ? sql.text : sql.text ? <Sql sid={sid} text={'WHERE ' + sql.text} /> : 'No active filters: no WHERE clause.'}</pre>
         {!sql.err && sql.text && <button onClick={() => copyText(sql.text)}>Copy</button>}<button className="btn-ghost btn-icon" onClick={() => setSql(null)} aria-label="Close"><Icon n="x" /></button></div>}
     </div>
   )

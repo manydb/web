@@ -3,7 +3,7 @@
 // the place of the part, with the ways on.
 import { useEffect, useRef, useState, type ComponentType } from 'react'
 import { once } from '../../utils/once'
-import { Dialog, FOCUSABLE } from './Dialogs'
+import { Dialog, focusInto } from './Dialogs'
 import { ACTIONS } from './ui'
 
 export const PATIENCE = 200 // ms before "Loading…" shows: a shorter wait would only flash it
@@ -24,17 +24,12 @@ export function part<P extends object>(name: string, load: () => Promise<Compone
       code.get().then(() => end('here'), (e) => { console.error(e); end('failed') })
       return () => { on = false; clearTimeout(slow) }
     }, [tries])
-    // Try again goes away with the focus it had: what takes its place gets it, unless the part took it itself or the user moved on
+    // Try again goes away with the focus it had: what takes its place gets it
     const box = useRef<HTMLDivElement>(null), held = useRef(false)
     useEffect(() => {
       if (!held.current || (state !== 'here' && state !== 'failed')) return
       held.current = false
-      const at = document.activeElement
-      if (dialog || !box.current || (at && at !== document.body)) return
-      const first = [...box.current.querySelectorAll<HTMLElement>(FOCUSABLE)].find((x) => x.getClientRects().length)
-      if (first) return first.focus()
-      const el = box.current.firstElementChild // nothing in it takes the focus: the part itself does, with no ring, as it is not a control
-      if (el instanceof HTMLElement) { el.tabIndex = -1; el.style.outline = 'none'; el.focus() }
+      if (!dialog) focusInto(box.current)
     }, [state])
     const C = code.now()
     if (C) return tries && !dialog ? <div ref={box} className="contents"><C {...p} /></div> : <C {...p} />

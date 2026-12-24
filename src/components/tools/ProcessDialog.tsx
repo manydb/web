@@ -5,7 +5,7 @@ import { ApiError, api, saveBlob, type Gate, type Meta, type SessionInfo } from 
 import { copyText, formatRows, type CopyFormat } from '../../utils/copy'
 import { filterMenu, whyNot, type MenuItem } from '../../utils/menus'
 import { onPlace } from '../../utils/showing'
-import { sortProcs, type ProcRow } from '../../utils/processes'
+import { killNotes, sortProcs, type ProcRow } from '../../utils/processes'
 import { CellEditor } from '../grid/CellEditor'
 import { FRAME, TABLE } from './form'
 import { Dialog, GateFields, confirm } from '../shell/Dialogs'
@@ -22,7 +22,7 @@ const PHONE = 'max-[760px]:block max-[760px]:[&_:is(thead,tbody,tr)]:block max-[
 const PROC_MENU: MenuItem[] = [{ label: 'Kill selected', action: 'kill' }, { label: 'Quick look', action: 'quick_look' }, { label: 'Copy as…', action: 'copy_rows_as' }, { label: 'Export…', action: 'export' }, { label: 'Dismiss', action: 'close' }]
 
 export function ProcessDialog({ sid, info, onClose, notify }: { sid: string; info: SessionInfo; onClose: () => void; notify: (m: string) => void }) {
-  const q = useQuery({ queryKey: ['procs', sid], queryFn: () => api<{ supported: boolean; processes: Proc[] }>('GET', `/sessions/${sid}/processes`), gcTime: 0 })
+  const q = useQuery({ queryKey: ['procs', sid], queryFn: ({ signal }) => api<{ supported: boolean; processes: Proc[] }>('GET', `/sessions/${sid}/processes`, undefined, signal), gcTime: 0 })
   const meta = useQuery({ queryKey: ['meta'], queryFn: () => api<Meta>('GET', '/meta'), staleTime: Infinity }).data
   const menu = filterMenu(meta?.menus?.process_list, {}).length ? filterMenu(meta?.menus?.process_list, {}) : PROC_MENU // the labels come from the shared list (menus.ProcessList)
   const label = (a: string) => menu.find((m) => m.action === a)?.label ?? a
@@ -30,20 +30,20 @@ export function ProcessDialog({ sid, info, onClose, notify }: { sid: string; inf
   const [sel, setSel] = useState<Set<string>>(new Set()) // multi-select for Kill selected, Copy as and Export
   const [look, setLook] = useState<string | null>(null) // quick look at a query
   const [copyAs, setCopyAs] = useState(false), [ctx, setCtx] = useState<{ x: number; y: number; id: string } | null>(null)
-  const [kill, setKill] = useState<{ ids: string[]; gate: Gate } | null>(null)
+  const [kill, setKill] = useState<{ list: Proc[]; gate: Gate } | null>(null)
   const [password, setPassword] = useState('')
   const [err, setErr] = useState('')
-  // kills the ids one after the other; a safe-mode gate stops the loop and asks, the rest follows once confirmed
-  const send = async (ids: string[], confirmed: boolean) => {
+  // kills the processes, as the list showed them, one after the other; a safe-mode gate stops the loop and asks, the rest follows once confirmed
+  const send = async (list: Proc[], confirmed: boolean) => {
     setErr(''); let n = 0
-    for (const id of ids) {
-      try { await api('POST', `/sessions/${sid}/processes/kill`, { ID: id, Confirmed: confirmed, Password: password }); n++ } catch (e) {
-        if (e instanceof ApiError && e.status === 409 && e.body.gate) { setKill({ ids: ids.slice(n), gate: e.body.gate }); if (confirmed) setErr(e.message) } else setErr(msg(e))
+    for (const p of list) {
+      try { await api('POST', `/sessions/${sid}/processes/kill`, { ID: p.id, Ends: !!p.ends, Confirmed: confirmed, Password: password }); n++ } catch (e) {
+        if (e instanceof ApiError && e.status === 409 && e.body.gate) { setKill({ list: list.slice(n), gate: e.body.gate }); if (confirmed) setErr(e.message) } else setErr(msg(e))
         break
       }
     }
-    if (n === ids.length) { setKill(null); setPassword('') }
-    if (n) { notify(n === 1 ? `Killed process ${ids[0]}` : `Killed ${n} processes`); setSel((s) => new Set([...s].filter((x) => !ids.slice(0, n).includes(x)))); q.refetch() }
+    if (n === list.length) { setKill(null); setPassword('') }
+    if (n) { notify(n === 1 ? `Killed process ${list[0].id}` : `Killed ${n} processes`); setSel((s) => new Set([...s].filter((x) => !list.slice(0, n).some((p) => p.id === x)))); q.refetch() }
   }
   const procs = sortProcs(q.data?.processes ?? [], by, desc)
   const chosen = sel.size ? procs.filter((p) => sel.has(p.id)) : procs // no selection = every row
@@ -52,7 +52,7 @@ export function ProcessDialog({ sid, info, onClose, notify }: { sid: string; inf
   const COLS = ['id', 'user', 'db', 'state', 'elapsed_ms', 'query'].map((name) => ({ name, type: 'text' }))
   const copyRows = (f: CopyFormat) => { setCopyAs(false); copyText(formatRows(f, COLS, rowsOf(chosen), meta?.config.csv ?? { Delimiter: ',', Quote: '"', LineBreak: '\n', Decimal: '.' }, info.caps.Dialect, 'processes')).then(() => notify(`Copied ${sel.size ? '' : 'all '}${chosen.length} processes as ${f}${sel.size ? '' : ' (none ticked)'}`), (e) => notify(msg(e))) }
   const exportPage = () => saveBlob(new Blob([formatRows('CSV with Header', COLS, rowsOf(chosen), meta?.config.csv ?? { Delimiter: ',', Quote: '"', LineBreak: '\n', Decimal: '.' }, info.caps.Dialect) + '\n'], { type: 'text/csv;charset=utf-8' }), 'processes.csv')
-  const askKill = async (ids: string[]) => { if (ids.length && await confirm(ids.length === 1 ? `Kill process ${ids[0]}?` : `Kill ${ids.length} processes?`, onPlace(sid, ''), 'Kill')) send(ids, true) }
+  const askKill = async (ids: string[]) => { const list = procs.filter((p) => ids.includes(p.id)); if (list.length && await confirm(list.length === 1 ? `Kill process ${list[0].id}?` : `Kill ${list.length} processes?`, [onPlace(sid, ''), ...killNotes(list)].filter(Boolean).join('\n'), 'Kill')) send(list, true) }
   const killSelected = () => (sel.size ? askKill([...sel]) : notify('Tick the processes to kill first'))
   const toggle = (id: string) => setSel((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n })
   const run = (a: string, id?: string) => {
@@ -87,7 +87,7 @@ export function ProcessDialog({ sid, info, onClose, notify }: { sid: string; inf
               </tr>))}</tbody>
           </table>
         </div>))}
-      {kill && <><GateFields gate={kill.gate} label="Safe mode" what="the process" password={password} setPassword={setPassword} onEnter={() => send(kill.ids, true)} />{err && <div className="text-del mt-2" role="alert">{err}</div>}<div className="flex flex-wrap justify-end gap-2 mt-3"><button onClick={() => setKill(null)}>Cancel</button><button className="btn-primary" disabled={kill.gate.password && !password} onClick={() => send(kill.ids, true)}>Kill {kill.ids.length === 1 ? kill.ids[0] : `${kill.ids.length} processes`}</button></div></>}
+      {kill && <><GateFields gate={kill.gate} label="Safe mode" what="the process" password={password} setPassword={setPassword} onEnter={() => send(kill.list, true)} />{err && <div className="text-del mt-2" role="alert">{err}</div>}<div className="flex flex-wrap justify-end gap-2 mt-3"><button onClick={() => setKill(null)}>Cancel</button><button className="btn-primary" disabled={kill.gate.password && !password} onClick={() => send(kill.list, true)}>Kill {kill.list.length === 1 ? kill.list[0].id : `${kill.list.length} processes`}</button></div></>}
       {err && !kill && <div className="text-del mt-2" role="alert">{err}</div>}
       {look !== null && <CellEditor col="Query" readOnly value={look} onDone={() => setLook(null)} />}
       {copyAs && <CopyAsDialog onPick={copyRows} onClose={() => setCopyAs(false)} />}

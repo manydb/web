@@ -6,11 +6,13 @@ import CodeMirror from '@uiw/react-codemirror'
 import { StandardSQL, sql } from '@codemirror/lang-sql'
 import { EditorState } from '@codemirror/state'
 import { cmTheme } from './cmtheme'
+import { sqlBidi } from './bidi'
 import { api, type Meta } from '../../utils/api'
 import { openRecentFile, openSqlFile } from '../../utils/files'
 import { useKeymap } from '../../hooks/useKeymap'
 import { RecentDialog } from '../shell/RecentDialog'
 import { Icon } from '../shell/Icon'
+import { msg } from '../shell/ui'
 
 type File = { name: string; text: string }
 let files: File[] = [] // kept for the page's life, so Open file on the list and then coming back here keeps the tabs
@@ -21,9 +23,9 @@ export function SqlViewer() {
   const nav = useNavigate()
   const meta = useQuery({ queryKey: ['meta'], queryFn: () => api<Meta>('GET', '/meta'), staleTime: Infinity })
   const [, bump] = useState(0)
-  const [recent, setRecent] = useState(false)
-  const add = (f: File | null) => { if (f) { addViewerFile(f); bump((n) => n + 1) } }
-  useKeymap(meta.data?.keymap, ['open_file', 'open_recent'], (a) => { if (a === 'open_file') openSqlFile().then(add); else setRecent(true) })
+  const [recent, setRecent] = useState(false), [err, setErr] = useState('')
+  const add = (opened: Promise<File | null>) => { opened.then((f) => { if (f) { setErr(''); addViewerFile(f); bump((n) => n + 1) } }, (e) => setErr(msg(e))) }
+  useKeymap(meta.data?.keymap, ['open_file', 'open_recent'], (a) => { if (a === 'open_file') add(openSqlFile()); else setRecent(true) })
   const close = (i: number) => { files = files.filter((_, j) => j !== i); current = Math.max(0, Math.min(current, files.length - 1)); bump((n) => n + 1) }
   const f = files[current], strip = useRef<HTMLDivElement>(null)
   useEffect(() => { strip.current?.children[current]?.scrollIntoView({ block: 'nearest', inline: 'nearest' }) }, [f]) // a file just opened may be past the edge of a narrow window
@@ -32,11 +34,12 @@ export function SqlViewer() {
       <div className="toolbar bg-canvas">
         <div className="tool-group"><button onClick={() => nav({ to: '/' })}>Connections</button></div>
         <div className="tool-group">
-        <button onClick={() => openSqlFile().then(add)}>Open file…</button>
+        <button onClick={() => add(openSqlFile())}>Open file…</button>
         <button onClick={() => setRecent(true)}>Recent…</button>
         </div>
         <div className="tool-group"><span className="text-ink-2 text-small">Read only, no connection. Open the file from a workspace to run it.</span></div>
       </div>
+      {err && <div role="alert" className="flex-none px-3.5 py-2 text-del border-b border-rule">{err}</div>}
       <div ref={strip} role="tablist" aria-label="Open files" className="flex flex-none h-9 text-small border-b border-rule overflow-x-auto [scrollbar-width:none] bg-panel font-mono">
         {files.map((x, i) => (
           <div key={x.name + i} role="tab" aria-selected={i === current} tabIndex={i === current ? 0 : -1}
@@ -52,9 +55,9 @@ export function SqlViewer() {
           </div>
         ))}
       </div>
-      {f ? <div className="flex-1 min-h-0 overflow-auto" data-ctx="editor"><CodeMirror key={current + f.name} value={f.text} className="h-full" height="100%" theme={cmTheme} editable={false} extensions={[sql({ dialect: StandardSQL }), EditorState.readOnly.of(true)]} basicSetup={{ lineNumbers: true, foldGutter: true }} /></div>
+      {f ? <div className="flex-1 min-h-0 overflow-auto" data-ctx="editor"><CodeMirror key={current + f.name} value={f.text} className="h-full" height="100%" theme={cmTheme} editable={false} extensions={[sql({ dialect: StandardSQL }), sqlBidi, EditorState.readOnly.of(true)]} basicSetup={{ lineNumbers: true, foldGutter: true }} /></div>
         : <div className="px-8 py-14 max-w-[46ch] text-title leading-normal">Open a .sql file to read it here.</div>}
-      {recent && <RecentDialog onClose={() => setRecent(false)} onPick={(e) => openRecentFile(e).then(add)} />}
+      {recent && <RecentDialog onClose={() => setRecent(false)} onPick={(e) => add(openRecentFile(e))} />}
     </div>
   )
 }

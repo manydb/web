@@ -11,7 +11,7 @@ test('the tabs of a session that ended are not opened on another server without 
     return a.ok() ? r.fulfill({ response: a, json: { ...await a.json(), place } }) : r.fulfill({ response: a })
   })
   await page.goto('/')
-  await page.getByRole('button', { name: 'Connect', exact: true }).nth(3).click()
+  await page.getByRole('button', { name: /^Connect to / }).nth(3).click()
   const customers = page.getByRole('treeitem', { name: 'customers', exact: true }).last(), sql = `delete from customers where id = ${Date.now()}`
   const editor = page.locator('.cm-content').filter({ hasText: sql })
   await expect(customers).toBeVisible()

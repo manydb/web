@@ -3,7 +3,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
 // The object list of the sidebar over schemas of many sizes. The engine is the real one; only what the list is made of
 // (objects, columns, pins, recents, settings) is answered here, so a schema of 20,000 tables needs no database.
 type Obj = { Schema: string; Name: string; Kind: string; Detail: string }
-type Given = { objects: Obj[]; pinned?: string[]; recent?: string[]; sidebar?: Record<string, unknown>; caps?: Record<string, unknown> }
+type Given = { objects: Obj[]; pinned?: string[]; recent?: string[]; sidebar?: Record<string, unknown>; caps?: Record<string, unknown>; refused?: Record<string, string>; schemaFixed?: boolean }
 
 test.afterEach(async ({ page }) => { // the server holds a limited number of sessions
   await page.unrouteAll({ behavior: 'ignoreErrors' })
@@ -25,12 +25,12 @@ const inView = async (page: Page, l: Locator) => { const a = (await tree(page).b
 
 async function open(page: Page, given: Given) {
   await page.route('**/api/meta', async (r) => { const a = await r.fetch(), m = await a.json(); Object.assign(m.config.sidebar, given.sidebar); await r.fulfill({ response: a, json: m }) })
-  if (given.caps) await page.route(/\/api\/sessions(\/[^/?]+)?$/, async (r) => { const a = await r.fetch(); if (r.request().method() === 'DELETE' || !a.ok()) return r.fulfill({ response: a }); const s = await a.json(); if (s.caps) Object.assign(s.caps, given.caps); await r.fulfill({ response: a, json: s }) })
+  if (given.caps) await page.route(/\/api\/sessions(\/[^/?]+)?$/, async (r) => { const a = await r.fetch(); if (r.request().method() === 'DELETE' || !a.ok()) return r.fulfill({ response: a }); const s = await a.json(); if (s.caps) { Object.assign(s.caps, given.caps); s.refused = given.refused ?? s.refused; s.schemaFixed = given.schemaFixed } await r.fulfill({ response: a, json: s }) })
   await page.route(/\/api\/sessions\/[^/]+\/objects(\?|$)/, (r) => r.fulfill({ json: given.objects }))
   await page.route(/\/object\/columns\?/, (r) => r.fulfill({ json: Array.from({ length: 10 }, (_, i) => ({ Name: `col_${i}`, Type: 'text', PK: i === 0 })) }))
   await page.route(/\/api\/state\/shortcuts/, (r) => r.fulfill({ json: { pinned: given.pinned ?? [], recent: given.recent ?? [] } }))
   await page.goto('/')
-  await page.getByRole('button', { name: 'Connect', exact: true }).nth(3).click()
+  await page.getByRole('button', { name: /^Connect to / }).nth(3).click()
   if (given.objects.length) await expect(tree(page).locator('[data-sb-item]').first()).toBeVisible()
 }
 
@@ -197,7 +197,7 @@ test('the open table is reached from the grid when the list is scrolled away fro
   await open(page, { objects: [table('customers'), ...tables(2000)] })
   await item(page, 'customers').click()
   const grid = page.getByRole('grid', { name: 'Table data' })
-  await expect(grid).toHaveAttribute('aria-rowcount', '4')
+  await expect(grid).toHaveAttribute('aria-rowcount', '5')
   await scrollTo(page, 26 * 1500)
   await expect(item(page, name(1500))).toBeVisible()
   await grid.focus()
@@ -256,7 +256,7 @@ test('the sidebar hidden right after a scroll of its list, and shown later: the 
   await open(page, { objects: [table('customers'), ...tables(2000)] })
   await item(page, 'customers').click()
   const grid = page.getByRole('grid', { name: 'Table data' })
-  await expect(grid).toHaveAttribute('aria-rowcount', '4')
+  await expect(grid).toHaveAttribute('aria-rowcount', '5')
   await grid.focus()
   for (const at of [1500, 300]) {
     await scrollTo(page, 26 * at)
@@ -285,10 +285,237 @@ test('the list keeps its place through a narrow window, the phone overlay and an
 })
 
 test('on Oracle the New schema key says that a schema is a user', async ({ page }) => {
-  await open(page, { objects: [{ Schema: 'QA', Name: 'items', Kind: 'table', Detail: '' }], caps: { Dialect: 'oracle', Schemas: true, NoSchemaDDL: true } })
+  await open(page, { objects: [{ Schema: 'QA', Name: 'items', Kind: 'table', Detail: '' }], caps: { Dialect: 'oracle', Schemas: true, NoSchemaDDL: true }, refused: { new_schema: 'an Oracle schema is a user: use CREATE USER / DROP USER in the SQL editor' } })
   await item(page, 'items').focus()
   await page.keyboard.press('Control+d')
   await page.keyboard.press('Alt+n')
   await expect(page.getByText('an Oracle schema is a user: use CREATE USER / DROP USER in the SQL editor')).toBeVisible()
   await expect(page.getByRole('dialog')).toHaveCount(0)
+})
+
+test('New schema and Drop schema work wherever the engine has them, not only on PostgreSQL', async ({ page }) => {
+  await page.route(/\/schemas$/, (r) => r.fulfill({ json: { schemas: ['main', 'extra'], current: 'main' } }))
+  const sent: unknown[] = []
+  await page.route(/\/plan\/admin$/, (r) => { sent.push(r.request().postDataJSON()); return r.fulfill({ status: 400, json: { error: 'played' } }) })
+  await open(page, { objects: [{ Schema: 'main', Name: 'items', Kind: 'table', Detail: '' }], caps: { Dialect: 'duckdb', Schemas: true }, refused: {}, schemaFixed: true })
+  await item(page, 'items').focus()
+  await page.keyboard.press('Control+d')
+  await page.keyboard.press('Alt+n')
+  await page.keyboard.insertText('fresh'); await page.keyboard.press('Enter')
+  await expect.poll(() => sent.length).toBe(1)
+  expect(sent[0]).toMatchObject({ Op: 'create_schema', Ref: { Schema: 'fresh' } })
+  // DuckDB's session stays in its schema: the list alone goes to another one
+  const asked = page.waitForRequest(/\/objects\?schema=extra/)
+  await page.getByLabel('Schema', { exact: true }).click()
+  await page.getByRole('menuitemradio', { name: 'extra' }).click()
+  await asked
+  await expect(page.getByLabel('Schema', { exact: true })).toContainText('extra')
+})
+
+test('the schemas of the server come last in the list and their tables have no entry that changes them', async ({ page }) => {
+  await page.route(/\/schemas$/, (r) => r.fulfill({ json: { schemas: ['public', 'sys'], system: ['pg_catalog'], current: 'public' } }))
+  await open(page, { objects: [{ Schema: 'pg_catalog', Name: 'pg_class', Kind: 'table', Detail: '' }], caps: { Dialect: 'postgres', Schemas: true }, refused: {}, schemaFixed: true })
+  await page.getByLabel('Schema', { exact: true }).click()
+  await expect(page.getByRole('menuitemradio')).toHaveText([/public/, /sys/, /pg_catalog/])
+  await page.getByRole('menuitemradio', { name: 'pg_catalog' }).click()
+  await expect(page.getByLabel('Schema', { exact: true })).toContainText('pg_catalog')
+  await item(page, 'pg_class').click({ button: 'right' })
+  const menu = page.getByRole('menu').first()
+  await expect(menu.getByRole('menuitem', { name: 'Show DDL' })).toBeVisible()
+  const none = async (...names: string[]) => { for (const n of names) await expect(page.getByRole('menuitem', { name: n })).toHaveCount(0) }
+  await none('Truncate…', 'Delete…', 'Rename…', 'Clone…', 'New table…')
+  await menu.getByRole('menuitem', { name: 'Export & import' }).click()
+  await expect(page.getByRole('menuitem', { name: 'Export several tables…' })).toBeVisible()
+  await none('Import into this table…')
+  await page.getByRole('menuitem', { name: 'Export several tables…' }).click()
+  await expect(page.getByRole('dialog').getByRole('button', { name: /^(public|sys|pg_catalog)$/ })).toHaveText(['public', 'sys', 'pg_catalog'])
+})
+
+test('Delete, Truncate and Mark by key act on the row with the focus, not on the one clicked before', async ({ page }) => {
+  await open(page, { objects: tables(5) })
+  const press = async (k: string) => { await page.keyboard.press('Control+d'); await page.keyboard.press(k) }
+  const asked = page.getByRole('dialog')
+  // Recent takes a clicked table in: the rows of the Tables list are the last ones of their name
+  await item(page, name(1)).last().click()
+  await item(page, name(1)).last().focus()
+  await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown')
+  await expect(item(page, name(3)).last()).toBeFocused()
+  await press('Delete')
+  await expect(asked).toContainText(name(3))
+  await expect(asked).not.toContainText(name(1))
+  await page.keyboard.press('Escape')
+  await expect(asked).toHaveCount(0)
+  await item(page, name(3)).last().focus()
+  await press('Alt+Delete')
+  await expect(asked).toContainText(`Truncate ${name(3)}`)
+  await page.keyboard.press('Escape')
+  await expect(asked).toHaveCount(0)
+  await item(page, name(3)).last().focus()
+  await press('Space')
+  await expect(item(page, name(3)).last()).toHaveAttribute('aria-selected', 'true')
+  await expect(item(page, name(1)).last()).not.toHaveAttribute('aria-selected', 'true')
+})
+
+test('Mark, Truncate and Delete by key do nothing while no row has the focus', async ({ page }) => {
+  await open(page, { objects: tables(5) })
+  const says = page.getByText('Click an item in the list first'), asked = page.getByRole('dialog'), row = (i: number) => item(page, name(i)).last(), title = tree(page).getByRole('button', { name: /^Tables/ })
+  const nothing = async () => {
+    for (const k of ['Space', 'Alt+Delete', 'Delete']) {
+      await page.keyboard.press('Control+d'); await page.keyboard.press(k)
+      await expect(asked).toHaveCount(0)
+      await expect(page.getByRole('toolbar', { name: 'Marked items' })).toHaveCount(0)
+    }
+    await expect(says).toBeVisible()
+  }
+  await row(1).click()
+  await filter(page).fill(name(2)) // the table clicked is not in the list any more
+  await expect(row(1)).toHaveCount(0)
+  await nothing()
+  await expect(filter(page)).toHaveValue(name(2))
+  await filter(page).fill('')
+  await row(1).focus()
+  await title.focus()
+  await nothing()
+  await row(1).focus()
+  await title.click() // folds the section: the row is gone
+  await nothing()
+  await title.click()
+  await row(1).focus()
+  const box = (await tree(page).boundingBox())!
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height - 20) // empty space under the rows
+  await nothing()
+  // from Open anything they act on the row it was opened from, and from the filter box on none
+  const pick = async () => { await page.keyboard.press('Control+d'); await page.keyboard.press('p'); await page.getByRole('combobox', { name: 'Search' }).fill('^delete item'); await page.keyboard.press('Enter') }
+  await filter(page).focus()
+  await pick()
+  await expect(asked).toHaveCount(0)
+  await row(3).focus()
+  await pick()
+  await expect(asked).toContainText(`Delete ${name(3)}`)
+})
+
+test('one marked table is confirmed by its name, also when the filter hides it', async ({ page }) => {
+  await open(page, { objects: tables(5) })
+  const press = async (k: string) => { await page.keyboard.press('Control+d'); await page.keyboard.press(k) }, asked = page.getByRole('dialog')
+  await item(page, name(1)).focus()
+  await press('Space')
+  await filter(page).fill(name(2))
+  await press('Alt+Delete')
+  await expect(asked).toHaveCount(0)
+  await item(page, name(2)).focus()
+  await press('Alt+Delete')
+  await expect(asked).toContainText(`Truncate ${name(1)}? This cannot be undone. Type its name to confirm`)
+  await page.keyboard.press('Escape')
+  await item(page, name(2)).focus()
+  await press('Space')
+  await press('Alt+Delete')
+  await expect(asked).toContainText('Truncate 2 tables?')
+  await expect(asked).toContainText(`${name(1)}, ${name(2)}`)
+})
+
+test('a folder of Redis keys with the focus is no target of Delete', async ({ page }) => {
+  await open(page, { objects: ['a:1', 'b:1', 'b:2'].map(table), caps: { Editor: 'redis' } })
+  const folder = tree(page).getByRole('treeitem', { name: /b/ }).first(), press = async (k: string) => { await page.keyboard.press('Control+d'); await page.keyboard.press(k) }
+  await tree(page).getByRole('treeitem', { name: 'a:1' }).click()
+  await folder.focus()
+  await press('Delete')
+  await expect(page.getByText('Click an item in the list first')).toBeVisible()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+})
+
+test('an entry of a database\'s menu closes the list too: its dialog has the focus, and the first click', async ({ page }) => {
+  await page.route(/\/api\/sessions\/[^/]+\/databases/, async (r) => { const j = await (await r.fetch()).json(); await r.fulfill({ json: { ...j, databases: [...j.databases, 'other'] } }) })
+  await page.route(/\/plan\/admin$/, (r) => r.fulfill({ status: 400, json: { error: 'not planned here' } }))
+  await open(page, { objects: tables(3), caps: { NoDatabases: false, NoNewDB: false, RenameDB: true } })
+  const button = page.getByTitle('Switch database'), list = page.getByRole('menu', { name: 'database', exact: true }), menu = page.getByRole('menu', { name: 'other' }), dialog = page.getByRole('dialog')
+  const inDialog = () => expect.poll(() => dialog.evaluate((el) => el.contains(document.activeElement))).toBe(true)
+  // by mouse
+  for (const entry of ['New database…', 'Rename…', 'Drop…']) {
+    await button.click()
+    await list.getByRole('menuitem', { name: 'other', exact: true }).click({ button: 'right' })
+    await menu.getByRole('menuitem', { name: entry }).click()
+    await expect(dialog).toBeVisible()
+    await expect(list).toHaveCount(0)
+    await inDialog()
+    await dialog.getByRole('button', { name: 'Cancel' }).click({ timeout: 3000 })
+    await expect(dialog).toHaveCount(0)
+    await expect(button).toBeFocused()
+  }
+  // by keyboard
+  await button.focus()
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('ArrowDown')
+  await expect(list.getByRole('menuitem', { name: 'other', exact: true })).toBeFocused()
+  await page.keyboard.press('Shift+F10')
+  await menu.getByRole('menuitem', { name: 'Rename…' }).focus()
+  await page.keyboard.press('Enter')
+  await expect(dialog).toBeVisible()
+  await expect(list).toHaveCount(0)
+  await inDialog()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expect(button).toBeFocused()
+})
+
+// The two presses of a double click at one place of the screen, the second one once the list has moved under the pointer.
+test('after a double click the keys act on the table that was double-clicked, though the list moved', async ({ page }) => {
+  const given: Given = { objects: tables(9), pinned: ['.' + name(8)], recent: ['.' + name(7), '.' + name(6)] }
+  await open(page, given)
+  let elsewhere = 0
+  await page.route('**/api/state/touch?*', (r) => { const k = r.request().postDataJSON().Item as string; given.recent = ['.elsewhere_' + elsewhere++, k, ...given.recent!.filter((x) => x !== k)]; return r.fulfill({ json: {} }) })
+  const press = async (k: string) => { await page.keyboard.press('Control+d'); await page.keyboard.press(k) }
+  const asked = page.getByRole('dialog'), marks = page.getByRole('toolbar', { name: 'Marked items' })
+  const names = () => tree(page).locator('[data-sb-item] .flex-1').allInnerTexts()
+  // the list waits for the pointer to leave it, except when something was opened elsewhere too (here a table that this list does not know): then it moves
+  for (let i = 0; i < 9; i++) { // the pinned one, the two recent ones and six of the tables: each is opened for the first time
+    given.recent = ['.' + name(7), '.' + name(6)]
+    await page.getByRole('button', { name: 'Refresh the list' }).click()
+    await expect.poll(names).toEqual([8, 7, 6, 0, 1, 2, 3, 4, 5, 6, 7, 8].map(name))
+    const want = (await names())[i], b = (await tree(page).locator('[data-sb-item]').nth(i).boundingBox())!, at = [b.x + 60, b.y + b.height / 2] as const
+    await page.mouse.click(...at)
+    await expect.poll(async () => (await names())[1]).toBe(want) // Recent has it at its top
+    await page.mouse.down({ clickCount: 2 }); await page.mouse.up({ clickCount: 2 })
+    await press('Delete')
+    await expect(asked).toContainText(`Delete ${want}?`)
+    await page.keyboard.press('Escape')
+    await expect(asked).toHaveCount(0)
+    await press('Alt+Delete')
+    await expect(asked).toContainText(`Truncate ${want}?`)
+    await page.keyboard.press('Escape')
+    await expect(asked).toHaveCount(0)
+    await press('Space')
+    await expect(marks).toBeVisible()
+    expect([...new Set(await tree(page).locator('[data-sb-item][aria-selected=true] .flex-1').allInnerTexts())]).toEqual(['● ' + want])
+    await marks.getByRole('button', { name: 'Clear' }).click()
+  }
+})
+
+test('the second press on Pin does not pin the table that moved under the pointer', async ({ page }) => {
+  const given: Given = { objects: tables(5), pinned: ['.' + name(4)] }
+  await open(page, given)
+  const pins: string[] = []
+  await page.route('**/api/state/pin?*', (r) => { const k = r.request().postDataJSON().Item as string; pins.push(k); given.pinned = given.pinned!.includes(k) ? given.pinned!.filter((x) => x !== k) : [...given.pinned!, k]; return r.fulfill({ json: {} }) })
+  const row = item(page, name(2))
+  await row.hover()
+  const b = (await row.getByRole('button', { name: `Pin ${name(2)}` }).boundingBox())!
+  await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2)
+  await expect(item(page, name(2))).toHaveCount(2)
+  await page.mouse.down({ clickCount: 2 }); await page.mouse.up({ clickCount: 2 })
+  await page.keyboard.press('Control+d'); await page.keyboard.press('Delete')
+  await expect(page.getByRole('dialog')).toContainText(`Delete ${name(2)}?`)
+  expect(pins).toHaveLength(1)
+})
+
+test('a double click on a Redis key opens that key only', async ({ page }) => {
+  const given: Given = { objects: ['k1', 'k2', 'k3'].map(table), caps: { Editor: 'redis' } }
+  await open(page, given)
+  const touched: string[] = []
+  await page.route('**/api/state/touch?*', (r) => { const k = r.request().postDataJSON().Item as string; touched.push(k); given.recent = ['.elsewhere', k, ...(given.recent ?? []).filter((x) => x !== k)]; return r.fulfill({ json: {} }) })
+  const b = (await item(page, 'k3').boundingBox())!
+  await page.mouse.click(b.x + 60, b.y + b.height / 2)
+  await expect(item(page, 'k3')).toHaveCount(2)
+  await page.mouse.down({ clickCount: 2 }); await page.mouse.up({ clickCount: 2 })
+  await page.keyboard.press('Control+d'); await page.keyboard.press('Delete')
+  await expect(page.getByRole('dialog')).toContainText('Delete k3?')
+  expect(new Set(touched)).toEqual(new Set(['.k3']))
 })

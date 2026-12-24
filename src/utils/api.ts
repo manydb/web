@@ -2,6 +2,8 @@ import { handoffPut, handoffTake, linkWithToken } from './links'
 import { confirm } from './prompts'
 import { logoutSteps } from './logout'
 import { openSessions } from './workspaces'
+import type { Shown } from './geom'
+import type { Marks, RawText } from './rawtext'
 import { movedTo, placeHeaders, show } from './showing'
 
 // Types use the Go field names of the db/config structs (the API serializes them as-is).
@@ -43,6 +45,9 @@ export const signOut = (go: () => void = () => location.assign('/')) => logoutSt
 export class ApiError extends Error {
   constructor(public status: number, message: string, public body: any) { super(message) }
 }
+// adviceOf is the server's sentence about what to check when a connection did not open (internal/db/advice.go, shown by both UIs); '' = it
+// has none, and the error is shown alone.
+export const adviceOf = (e: unknown): string => (e instanceof ApiError && e.body?.advice) || ''
 
 // Requests that run user queries are tracked, so cancel_queries can abort whatever is in flight.
 const inflight = new Map<AbortController, string>() // -> its path
@@ -87,10 +92,12 @@ const reach = (path: string, init: RequestInit) => fetch('/api' + path, init).ca
 export function troubled(d: any) { if (d?.trouble) setTimeout(() => window.dispatchEvent(new CustomEvent('manydb:trouble', { detail: d.trouble })), 100) }
 
 async function send<T>(method: string, path: string, body?: unknown, signal?: AbortSignal, headers?: Record<string, string>): Promise<T> {
+  const sent = body === undefined ? undefined : body instanceof FormData ? body : JSON.stringify(body)
   const res = await reach(path, {
     method, signal,
+    keepalive: method === 'PUT' && path.startsWith('/state/table?') && typeof sent === 'string' && sent.length < 16_000, // sent also when the page is just being left; browsers refuse more than 64 KB
     headers: { Authorization: 'Bearer ' + token(), ...(body instanceof FormData ? {} : { 'Content-Type': 'application/json' }), ...placeHeaders(path), ...headers },
-    body: body === undefined ? undefined : body instanceof FormData ? body : JSON.stringify(body),
+    body: sent,
   })
   const tag = res.headers.get('ETag')
   if (tag && method === 'GET') etags[path] = tag
@@ -136,16 +143,19 @@ export async function stream(method: string, path: string, body: unknown, onEven
 // decodeName undoes a percent-encoded file name; a raw name with a stray % (100%.csv) is used as it is.
 function decodeName(n: string) { try { return decodeURIComponent(n) } catch { return n } }
 
-// download posts a request (a GET when there is no body) whose answer is a file and returns it with the name the server chose.
-export async function download(path: string, body?: unknown): Promise<{ blob: Blob; name: string }> {
-  const res = await reach(path, { method: body === undefined ? 'GET' : 'POST', headers: { Authorization: 'Bearer ' + token(), 'Content-Type': 'application/json', ...placeHeaders(path) }, body: body === undefined ? undefined : JSON.stringify(body) })
+// download posts a request (a GET when there is no body) whose answer is a file and returns it with the name the server chose. cut: the file
+// holds only that many rows of its query, which returns more; 0 = it is whole. note: what else to know of the file,
+// '' for nothing. exportSaved is what to say then.
+export const exportSaved = (cut?: number, note?: string) => (cut ? `Export saved: only the first ${cut.toLocaleString()} rows, the query returns more` : 'Export saved') + (note ? `. ${note}` : '')
+export async function download(path: string, body?: unknown, signal?: AbortSignal): Promise<{ blob: Blob; name: string; cut: number; note: string }> {
+  const res = await reach(path, { signal, method: body === undefined ? 'GET' : 'POST', headers: { Authorization: 'Bearer ' + token(), 'Content-Type': 'application/json', ...placeHeaders(path) }, body: body === undefined ? undefined : JSON.stringify(body) })
   if (!res.ok) {
     let msg = res.statusText
     try { const b = await res.json(); msg = b.error ?? msg; signedOut(path, res.status, b) } catch { /* not JSON */ }
     throw new ApiError(res.status, msg, {})
   }
   const m = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(res.headers.get('Content-Disposition') ?? '')
-  return { blob: await res.blob(), name: m ? decodeName(m[1]) : 'export' }
+  return { blob: await res.blob(), name: m ? decodeName(m[1]) : 'export', cut: Number(res.headers.get('X-Manydb-Cut')) || 0, note: decodeName(res.headers.get('X-Manydb-Note') ?? '') }
 }
 
 // beacon sends a DELETE that survives the page going away (pagehide), where a normal fetch is cancelled.
@@ -196,18 +206,28 @@ export type Caps = {
   Schemas: boolean; Indexes: boolean; Triggers: boolean; ForeignKeys: boolean; Views: boolean; MatViews: boolean
   Functions: boolean; Sequences: boolean; Transactions: boolean; Document: boolean; Editor: string; Dialect: string
   DatabaseNoun: string; Types: string[] | null; ReorderColumns?: boolean; ProcessList?: boolean; Users?: boolean
-  NoEdit?: boolean; NoDesign?: boolean; NoBulkUpdate?: boolean; NoDrop?: boolean; NoDatabases?: boolean; NoSchemaDDL?: boolean; NoDropKinds?: string[] | null; Explain?: string
+  NoEdit?: boolean; NoDesign?: boolean; NoBulkUpdate?: boolean; NoDrop?: boolean; NoDatabases?: boolean; NoNewDB?: boolean; NoSchemaDDL?: boolean; NoDropKinds?: string[] | null; Explain?: string
   Cascade?: boolean; CloneNote?: string
   ObjectLimit?: number // the object list stops at this many (0 = it holds all); see utils/cutlist
   QueryBuilder?: boolean // an engine whose SELECT the query builder writes
 }
 
 // documentJSON is db.DocumentJSON: the engines whose rows are whole documents in JSON exports and imports.
-export const documentJSON = (caps: Pick<Caps, 'Dialect'>) => caps.Dialect === 'mongo' || caps.Dialect === 'partiql'
+export const documentJSON = (caps: Pick<Caps, 'Dialect'>) => caps.Dialect === 'mongo' || caps.Dialect === 'partiql' || caps.Dialect === 'elasticsearch'
+// keepsFields is importer.KeepsFields: every field of the file goes in under its own name, also one the table does not show yet.
+// Elasticsearch needs a JSON file for that: the text of a CSV cell does not say what type a new field gets.
+export const keepsFields = (caps: Pick<Caps, 'Dialect'>, source: string) => documentJSON(caps) && (source === 'json' || caps.Dialect !== 'elasticsearch')
+const NO_INSERT = ['mongo', 'redis', 'elasticsearch', 'influxql', 'influxsql']
+// exportFormats is export.FormatsFor: SQL only on engines that have an INSERT statement to read the file with.
+export const exportFormats = (dialect: string) => [{ value: 'csv', label: 'CSV' }, { value: 'json', label: 'JSON' }, { value: 'sql', label: 'SQL INSERTs' }, { value: 'xlsx', label: 'Excel (xlsx)' }, { value: 'parquet', label: 'Parquet' }].filter((f) => f.value !== 'sql' || !NO_INSERT.includes(dialect))
+// sqlStructure is export.SQLStructure: PartiQL has no statement that creates or drops a table.
+export const sqlStructure = (dialect: string) => dialect !== 'partiql'
 export type SessionInfo = {
   id: string; name: string; driver: string; caps: Caps; serverInfo: string; database: string; schema: string
   level: string; levelLabel: string; rowLimit: number; color: string; tag: string; encoding?: string
   readOnly?: boolean; open?: OpenTarget | null; pinnable?: boolean
+  schemaFixed?: boolean // the session cannot change its schema: the sidebar shows another one by itself
+  refused?: Record<string, string> // menus.Refused: the actions this connection has no use for, and what to say instead (the terminal says the same)
   host?: string; port?: number; user?: string; sslMode?: string; ssh?: boolean
   place?: string // a mark of the server, account or file the connection leads to; equal marks = the same place
 }
@@ -216,18 +236,25 @@ export type DbObject = ObjRef & { Detail: string }
 // findObjects asks the server for the objects whose name holds text (Caps.ObjectLimit). More: stopped at the limit; Partial: not every name was looked at.
 export type Found = { Objects: DbObject[]; More: boolean; Partial: boolean }
 export const findObjects = (sid: string, text: string, limit: number, signal?: AbortSignal) => api<Found>('GET', `/sessions/${sid}/objects/find` + qs({ text, limit }), undefined, signal)
-export type Column = { Name: string; Type: string; Nullable: boolean; Default: string; HasDef: boolean; PK: boolean; Extra: string; FK: { Columns?: string[]; RefSchema: string; RefTable: string; RefColumns: string[] } | null }
+export type Column = { Name: string; Type: string; Nullable: boolean; Default: string; HasDef: boolean; PK: boolean; Extra: string; Invisible?: boolean; FK: { Columns?: string[]; RefSchema: string; RefTable: string; RefColumns: string[] } | null }
 export type Filter = { Column: string; Op: string; Value: string; Enabled: boolean }
 export type FilterSet = { Filters: Filter[]; Or: boolean }
 export type Sort = { Column: string; Desc: boolean }
-export type ResultCol = { name: string; type: string; pk?: boolean; auto?: boolean; id?: string } // auto: the server gives a new row its value; id: tells two result columns of one name apart (columnIds)
+export type ResultCol = { name: string; type: string; pk?: boolean; auto?: boolean; computed?: boolean; id?: string } // auto: the server gives a new row its value; computed: it refuses a value for it; id: tells two result columns of one name apart (columnIds)
 export type ResultData = {
   resultId?: string; columns: ResultCol[]; cells: (string | null)[][]; docs?: string[]; affected: number
+  cutId?: string // some large binary cells are cut (utils/cutcell.ts): the result on the server that has them whole
+  shown?: Shown // the text of the cells that hold a geometry (utils/geom.ts)
+  notText?: Marks // the cells that hold a text that is not UTF-8 (utils/rawtext.ts)
+  docsLeft?: boolean // docs was left out, because it is large: ask for it with onlyDocs
   hasRows: boolean; message?: string; durationMs: number; truncated: boolean; editable: boolean
+  next?: string; prev?: string // a table page: how the server finds the page after it and the one before (Place.beside)
+  walked?: { offset: number; more: boolean } // the page was found that way: how many rows are before it, and whether any follow
   unordered?: string // a table page without a fixed order: what to tell the user
-  table?: { schema: string; name: string; pk: string[] } // exec results: the table an editable SELECT reads
+  pageSort?: string // a table page that is sorted only by itself, because the server cannot sort by that column: what to tell the user
+  table?: { schema: string; name: string; pk: string[]; rest?: boolean; named?: string } // exec results: the table an editable SELECT reads; rest: it has columns that are not in the result; named: the SELECT with the schema of the table written out
 }
-export type ExecItem = ResultData & { stmt: string; label?: string; error?: string; noticeId?: string; cursor?: string; pageSize?: number; pinned?: boolean; db?: string } // db: the database the workspace was on after the run
+export type ExecItem = ResultData & { stmt: string; label?: string; error?: string; noticeId?: string; cursor?: string; pageSize?: number; pinned?: boolean; db?: string; schema?: string; n?: number } // db, schema: what the workspace was on after the run; n names the result tab in this page, whatever place it has and however often its rows are read again
 export type Meta = {
   drivers: string[]; sslModes: string[]; safeModes: string[]; operators: Record<string, string[]>
   config: { general: Record<string, any>; editor: Record<string, any>; table: Record<string, any>; sidebar: Record<string, any>; csv: { Delimiter: string; Quote: string; LineBreak: string; Decimal: string; NullAs?: string; QuoteMode?: string } }
@@ -237,14 +264,23 @@ export type Meta = {
   themes?: string[]; version?: string; passwordCmdPresets?: { name: string; command: string; note: string }[]
   keymap: import('./keys').Keymap
   fileBased?: string[]; defaultPorts?: Record<string, number>; queriesDir?: string; tags?: { name: string; color: string }[]
-  mcp?: { enabled: boolean; listen: string; tls: boolean }; export?: { filename: string }; ai?: { provider: string; model: string; providers?: string[] }; csvWarning?: string
+  mcp?: { enabled: boolean; listen: string; tls: boolean }; export?: { filename: string; header?: boolean }; ai?: { provider: string; model: string; providers?: string[] }; csvWarning?: string
   login?: boolean; secure?: boolean
   pluginConflicts?: string[]
+  configWarnings?: string[] // numbers of config.toml that were out of range, and what is used instead
   menus?: Record<string, MenuItem[]>
 }
 // one row of the jobs centre (GET /sessions/{sid}/jobs)
 export type JobRow = { id: string; kind: string; title: string; done: boolean; err: string; progress: number; file: string; created: string; lines: string[] }
-export type Job = { done: boolean; error: string; rows: number; batches: number; total: number; checked: number; file?: string; hits: { ref: ObjRef; count: number; filters: FilterSet; error?: string }[]; lines: string[] }
+export type Job = { done: boolean; error: string; rows: number; batches: number; total: number; checked: number; cut?: number; file?: string; hits: { ref: ObjRef; count: number; filters: FilterSet; error?: string }[]; lines: string[] }
+// startJob starts a background job. One whose dialog closed before the answer is stopped at once: nobody else knows its id.
+export async function startJob<R extends { job: string }>(sid: string, path: string, body: unknown, signal: AbortSignal): Promise<R> {
+  const r = await api<R>('POST', `/sessions/${sid}/${path}`, body)
+  if (signal.aborted) api('DELETE', `/sessions/${sid}/jobs/${r.job}`).catch(() => {})
+  signal.throwIfAborted()
+  return r
+}
+
 // watchJob follows a background job over its event stream (progress, line, done) and calls onSnap with the whole state after each event;
 // when the stream breaks it polls the job instead, so a proxy that buffers event streams only costs the live updates.
 export async function watchJob(sid: string, id: string, onSnap: (j: Job) => void, signal?: AbortSignal): Promise<Job> {
@@ -269,10 +305,14 @@ export async function watchJob(sid: string, id: string, onSnap: (j: Job) => void
 }
 export type Gate = { confirm: boolean; password: boolean }
 export type Plan = { planId: string; statements: { display: string; readOnly: boolean }[]; gate: Gate; transactions: boolean; levelLabel: string; warnings?: string[]
+  tables?: ObjRef[] // the tables that a tool's plan writes to
+  done?: string // what a tool's plan does, to say once it is applied
+  ask?: string // why the number of statements has to be typed before the plan is sent (it deletes rows, or is large); empty: it has not
+  schema?: string // set by the page: the schema the statements change, when that is not the current one
   // then: what the workspace does with the open tabs once the plan is applied. Set by the page that asked for the plan, not by the engine:
   // a table that is deleted has no tab any more, and a renamed one keeps its tab under the new name
-  then?: { dropped?: ObjRef[]; droppedSchema?: string; renamed?: [ObjRef, string] } }
-export type Special = { $: 'null' | 'default' | 'empty' } | { $expr: string; $advanced?: 'true' }
+  then?: { dropped?: ObjRef[]; emptied?: ObjRef[]; droppedSchema?: string; renamed?: [ObjRef, string] } }
+export type Special = { $: 'null' | 'default' | 'empty' } | { $expr: string; $advanced?: 'true' } | RawText
 export type Val = string | null | Special
 
 // switchSchema makes name the session's current schema (both UIs' sidebar switch) and answers the new session info

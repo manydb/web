@@ -11,7 +11,7 @@ test.afterEach(async ({ page }) => { // the server holds a limited number of ses
 
 test('on a phone the header stays on one line, tabs show their numbers and the last one can be closed', async ({ page }) => {
   await page.goto('/')
-  await page.getByRole('button', { name: 'Connect', exact: true }).nth(3).click()
+  await page.getByRole('button', { name: /^Connect to / }).nth(3).click()
   const add = page.getByRole('button', { name: 'New query tab' })
   await expect(add).toBeVisible()
   // the test server's names are short: the page is given a long one

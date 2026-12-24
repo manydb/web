@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { enterAnswers, isDanger, typedOk } from '../src/utils/prompts.ts'
 
 test('destructive confirm buttons make a red dialog (Cancel is focused, Enter cancels)', () => {
-  for (const ok of ['Delete', 'Drop with dependents', 'Truncate with dependents', 'Discard', 'Discard and load', 'Kill', 'Clear', 'Roll back and close', 'Overwrite', 'Replace', 'Close', 'Open and run'])
+  for (const ok of ['Delete', 'Drop with dependents', 'Truncate with dependents', 'Discard', 'Discard and load', 'Kill', 'Clear', 'Roll back and close', 'Overwrite', 'Replace', 'Close', 'Restore', 'Open and run', 'Stop', 'Continue on shop', 'Reconnect there'])
     assert.ok(isDanger(ok), ok)
   for (const ok of [undefined, 'Continue', 'OK', 'Switch', 'Copy', 'Use it', 'Reconnect', 'Structure and rows']) assert.ok(!isDanger(ok), String(ok))
 })

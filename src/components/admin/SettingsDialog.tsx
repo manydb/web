@@ -36,7 +36,7 @@ export function SettingsDialog({ onClose, notify }: { onClose: () => void; notif
   const [sec, setSec] = useState('')
   const [edits, setEdits] = useState<Record<string, string>>({})
   const [err, setErr] = useState<{ key?: string; text: string } | null>(null)
-  const [restart, setRestart] = useState(false)
+  const [restart, setRestart] = useState<string[]>([]) // the saved settings that wait for a restart
   const [busy, setBusy] = useState(false)
   const cur = sec || sections[0] || ''
   const val = (f: Field) => edits[f.Key] ?? f.Value
@@ -44,10 +44,12 @@ export function SettingsDialog({ onClose, notify }: { onClose: () => void; notif
   const save = async () => {
     setBusy(true); setErr(null)
     try {
-      const r = await api<{ restart?: boolean; restartRequired?: boolean; warning?: string }>('PUT', '/settings', { values: Object.fromEntries(changed.map((f) => [f.Key, edits[f.Key]])) })
-      setEdits({}); await q.refetch(); qc.invalidateQueries({ queryKey: ['meta'] })
-      // the theme is applied to the page at once; other settings may need the restart the server asks for
-      if ((r?.restart || r?.restartRequired) && changed.some((f) => !f.Key.startsWith('theme.'))) setRestart(true); else notify('Settings saved')
+      const r = await api<{ restartKeys?: string[]; warning?: string }>('PUT', '/settings', { values: Object.fromEntries(changed.map((f) => [f.Key, edits[f.Key]])) })
+      setEdits((now) => Object.fromEntries(Object.entries(now).filter(([k, v]) => v !== edits[k]))) // what was typed meanwhile is still to be saved
+      await q.refetch(); qc.invalidateQueries({ queryKey: ['meta'] })
+      // most settings apply at once; the server names those it reads only when it starts
+      const wait = r?.restartKeys ?? []
+      if (wait.length) setRestart((l) => [...new Set([...l, ...wait])]); else notify('Settings saved')
       if (r?.warning) notify(r.warning)
     } catch (e) {
       const text = msg(e), body = e instanceof ApiError ? e.body : {}
@@ -67,11 +69,11 @@ export function SettingsDialog({ onClose, notify }: { onClose: () => void; notif
         </nav>
         <div className="min-w-0 min-h-0 overflow-y-auto overscroll-contain px-5 pt-1.5 pb-[18px] max-[760px]:px-4">
           {cur === KEYMAP ? <KeymapEditor meta={meta} notify={notify} /> : <>
-            {restart && <p className="mt-0 text-edit" role="status">Saved. Restart manydb for these to apply.</p>}
+            {restart.length > 0 && <p className="mt-0 text-edit" role="status">Saved. Restart manydb for {restart.length === 1 ? 'this' : 'these'} to apply: <span className="font-mono text-small wrap-anywhere">{restart.join(', ')}</span></p>}
             {err && <p className="mt-0 text-del" role="alert">{err.text}</p>}
             <div className="flex flex-col gap-3.5">
               {fields.filter((f) => f.Section === cur).map((f) => (
-                <FieldRow key={f.Key} f={f} value={val(f)} bad={err?.key === f.Key ? err.text : ''} onChange={(v) => { setEdits({ ...edits, [f.Key]: v }); if (err?.key === f.Key) setErr(null) }} />
+                <FieldRow key={f.Key} f={f} value={val(f)} bad={err?.key === f.Key ? err.text : ''} onChange={(v) => { setEdits((now) => ({ ...now, [f.Key]: v })); if (err?.key === f.Key) setErr(null) }} />
               ))}
             </div>
           </>}

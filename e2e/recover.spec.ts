@@ -13,7 +13,7 @@ test.afterEach(async ({ page }) => { // the server holds a limited number of ses
 
 test('a login that ends is asked for over the page, which keeps its unsent changes; reloading a table link opens it once', async ({ page }) => {
   await page.goto('/')
-  await page.getByRole('button', { name: 'Connect', exact: true }).nth(1).click() // locked: its tables do not change
+  await page.getByRole('button', { name: /^Connect to / }).nth(1).click() // locked: its tables do not change
   await expect(item(page, 'customers')).toBeVisible()
   const workspace = page.url()
 
@@ -31,11 +31,12 @@ test('a login that ends is asked for over the page, which keeps its unsent chang
   await edit.getByRole('textbox', { name: 'Value of name' }).fill('Bobby')
   await edit.getByRole('button', { name: 'Save', exact: true }).click()
 
-  // the test server has no password, so the ended login is played here
+  // the test server has no password, so the ended login is played here, for the requests of the click only: what the page asks for by
+  // itself every few seconds could find the login ended first, and the sign-in covers the table to click
   let out = true
   await page.route('**/api/**', (r) => {
     if (r.request().url().endsWith('/login')) { out = false; return r.fulfill({ json: { ok: true } }) }
-    return out ? r.fulfill({ status: 401, json: { error: 'unauthorized', login: true } }) : r.continue()
+    return out && r.request().url().includes('orders') ? r.fulfill({ status: 401, json: { error: 'unauthorized', login: true } }) : r.continue()
   })
   const signIn = page.getByRole('heading', { name: 'Sign in again' })
   await item(page, 'orders').click()
@@ -59,7 +60,7 @@ test('a change of the connection list that fails says so', async ({ page }) => {
 
 test('a link and restored tabs name their database: on another one they ask or stay closed', async ({ page }) => {
   await page.goto('/')
-  await page.getByRole('button', { name: 'Connect', exact: true }).nth(1).click()
+  await page.getByRole('button', { name: /^Connect to / }).nth(1).click()
   await expect(item(page, 'customers')).toBeVisible()
   const workspace = page.url(), tabs = page.getByRole('tab', { name: /^customers/ })
 
@@ -93,7 +94,7 @@ test('a link and restored tabs name their database: on another one they ask or s
 
 test('typed DDL shows in the sidebar, and the safe mode question names the place', async ({ page }) => {
   await page.goto('/')
-  await page.getByRole('button', { name: 'Connect', exact: true }).nth(1).click()
+  await page.getByRole('button', { name: /^Connect to / }).nth(1).click()
   await expect(item(page, 'customers')).toBeVisible()
   const run = async (text: string) => {
     await page.getByRole('button', { name: 'New query', exact: true }).first().click()
@@ -111,7 +112,7 @@ test('typed DDL shows in the sidebar, and the safe mode question names the place
 
 test('a workspace whose database cannot be opened again is reported, not opened on another one', async ({ page, context }) => {
   await page.goto('/')
-  await page.getByRole('button', { name: 'Connect', exact: true }).nth(1).click()
+  await page.getByRole('button', { name: /^Connect to / }).nth(1).click()
   await expect(item(page, 'customers')).toBeVisible()
   await page.evaluate(() => localStorage.setItem('manydb-last', JSON.stringify({ locked: 'gone' })))
   const second = await context.newPage() // the first visit of a new browser tab reopens the last workspaces
@@ -123,7 +124,7 @@ test('a workspace whose database cannot be opened again is reported, not opened 
 
 test('a server that stops, and a session it no longer has, are said; the way back keeps the tabs and the unsent change', async ({ page }) => {
   await page.goto('/')
-  await page.getByRole('button', { name: 'Connect', exact: true }).nth(1).click()
+  await page.getByRole('button', { name: /^Connect to / }).nth(1).click()
   await item(page, 'customers').click()
   await page.getByRole('gridcell', { name: 'Bob', exact: true }).dblclick()
   const edit = page.getByRole('dialog', { name: 'Edit name' })
@@ -158,7 +159,7 @@ test('a server that stops, and a session it no longer has, are said; the way bac
 
 test('a browser without a network still reaches a server on this machine', async ({ page }) => {
   await page.goto('/')
-  await page.getByRole('button', { name: 'Connect', exact: true }).nth(1).click()
+  await page.getByRole('button', { name: /^Connect to / }).nth(1).click()
   await expect(item(page, 'customers')).toBeVisible()
   await page.evaluate(() => window.dispatchEvent(new Event('offline'))) // setOffline would cut the local server off too
   await item(page, 'customers').click()
@@ -167,7 +168,7 @@ test('a browser without a network still reaches a server on this machine', async
 
 test('disconnecting while a statement runs asks first', async ({ page }) => {
   await page.goto('/')
-  await page.getByRole('button', { name: 'Connect', exact: true }).nth(1).click()
+  await page.getByRole('button', { name: /^Connect to / }).nth(1).click()
   await expect(item(page, 'customers')).toBeVisible()
   await page.route('**/exec/stream', () => {}) // never answered
   await page.route(/\/exec$/, () => {})

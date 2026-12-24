@@ -12,3 +12,15 @@ export function columnsIn(lefts: number[], widths: number[], view: View, keep: n
   const from = view.left - AROUND, to = view.left + view.width + AROUND
   return lefts.flatMap((l, i) => ((l < to && l + widths[i] > from) || keep.includes(i) ? [i] : []))
 }
+
+// gridNames are the columns that the grid can show: SELECT * leaves an INVISIBLE one (Oracle, MySQL, CockroachDB, SQL Server, ClickHouse) out.
+export const gridNames = (names: string[], cols: { Name: string; Invisible?: boolean }[]) => names.filter((n) => !cols.some((c) => c.Invisible && c.Name === n))
+
+// mayHide: the engine has columns that SELECT * leaves out, and so an export too unless asked. hiddenWord is what its users know them as.
+export const mayHide = (dialect: string, driver?: string) => ['oracle', 'mysql', 'mssql', 'clickhouse'].includes(dialect) || driver === 'cockroachdb'
+export const hiddenWord = (dialect: string) => (dialect === 'clickhouse' ? 'MATERIALIZED and ALIAS' : 'INVISIBLE')
+
+// unreadable: an EPHEMERAL column of ClickHouse holds nothing, and a SELECT of it is an error. derived: ClickHouse makes the column from the
+// others, so a copy of a row does not need it. Both as db.Column has them in the engine.
+export const unreadable = (c: { Extra?: string }) => !!c.Extra?.startsWith('EPHEMERAL ')
+export const derived = (c: { Extra?: string }) => unreadable(c) || /^(MATERIALIZED|ALIAS) /.test(c.Extra ?? '')

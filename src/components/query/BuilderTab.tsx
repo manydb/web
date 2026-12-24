@@ -8,6 +8,7 @@ import { StandardSQL, sql as sqlLang } from '@codemirror/lang-sql'
 import { EditorState } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { cmTheme } from './cmtheme'
+import { sqlBidi } from './bidi'
 import { QUIET, QueryTab } from './QueryTab'
 import { api, qs, type Column as DbColumn, type DbObject, type Meta, type ObjRef, type SessionInfo } from '../../utils/api'
 import { addFilter, at, emptyQuery, move, noValue, onText, removeFilter, removeTable, renameTable, setFilter, toggleColumn, valueHint, without, type On, type Query } from '../../utils/querybuild'
@@ -26,7 +27,7 @@ const WELL = 'bg-canvas border-rule-2 hover:border-ink-3 font-mono text-small fo
 const ENDS = 'flex flex-none items-center gap-1.5 ml-auto' // the move and remove buttons of a row: they wrap as one, never one of them alone
 const HAND = '\x00hand'
 const id = (table: string, name: string) => `${table}\x00${name}`
-const SQL_VIEW = [sqlLang({ dialect: StandardSQL }), EditorState.readOnly.of(true), EditorView.lineWrapping, EditorView.contentAttributes.of({ 'aria-label': 'SQL of the query', tabindex: '0' })]
+const SQL_VIEW = [sqlLang({ dialect: StandardSQL }), sqlBidi, EditorState.readOnly.of(true), EditorView.lineWrapping, EditorView.contentAttributes.of({ 'aria-label': 'SQL of the query', tabindex: '0' })]
 
 export function BuilderTab({ sid, info, meta, tabKey, first, initial, onQuery, shown, notify, onSql, onCancel, onDirty, onTx, onClose }: { sid: string; info: SessionInfo; meta: Meta; tabKey: string; first?: ObjRef; initial?: Query; onQuery: (q: Query) => void; shown?: boolean; notify: (m: string) => void; onSql: (text: string) => void; onCancel?: () => void; onDirty?: (dirty: boolean, lost?: number) => void; onTx?: (open: boolean) => void; onClose?: () => void }) {
   const [q, setQ] = useState<Query>(initial ?? emptyQuery)
@@ -38,7 +39,7 @@ export function BuilderTab({ sid, info, meta, tabKey, first, initial, onQuery, s
 
   const tables = useQuery({
     queryKey: ['builder-tables', sid, q.tables], enabled: q.tables.length > 0, placeholderData: keepPreviousData,
-    queryFn: () => api<Info>('POST', `/sessions/${sid}/builder/tables`, { query: { ...emptyQuery(), tables: q.tables } }),
+    queryFn: ({ signal }) => api<Info>('POST', `/sessions/${sid}/builder/tables`, { query: { ...emptyQuery(), tables: q.tables } }, signal),
   })
   const writeSql = (query: Query) => api<Written>('POST', `/sessions/${sid}/builder/sql`, { query })
   const written = useQuery({ queryKey: ['builder-sql', sid, settled], enabled: settled.tables.length > 0, placeholderData: keepPreviousData, queryFn: () => writeSql(settled) })
@@ -51,8 +52,13 @@ export function BuilderTab({ sid, info, meta, tabKey, first, initial, onQuery, s
   }
   const add = async (ref: ObjRef) => {
     try {
-      const r = await api<Info>('POST', `/sessions/${sid}/builder/tables`, { query: { ...emptyQuery(), tables: now.current.tables }, add: ref })
-      setQ((c) => ({ ...c, tables: r.query.tables }))
+      for (;;) { // the answer is the whole list: when a table was added or removed meanwhile it is asked for again
+        const was = now.current.tables
+        const r = await api<Info>('POST', `/sessions/${sid}/builder/tables`, { query: { ...emptyQuery(), tables: was }, add: ref })
+        if (now.current.tables !== was) continue
+        now.current = { ...now.current, tables: r.query.tables }
+        return setQ((c) => ({ ...c, tables: r.query.tables }))
+      }
     } catch (e) { notify(msg(e)) }
   }
   const begun = useRef(false)

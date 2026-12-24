@@ -45,7 +45,13 @@ test('rectOf and columnText', () => {
 test('#86: columnIds tells columns of one name apart and never takes a name that is there', () => {
   assert.deepEqual(columnIds(['id', 'name']), ['id', 'name'])
   assert.deepEqual(columnIds(['id', 'id', 'id']), ['id', 'id (2)', 'id (3)'])
-  assert.deepEqual(columnIds(['id', 'id', 'id (2)', '', '']), ['id', 'id (3)', 'id (2)', '', ' (2)'])
+  assert.deepEqual(columnIds(['id', 'id', 'id (2)']), ['id', 'id (3)', 'id (2)'])
+})
+
+test('#292: a column without a name gets an id, and never the name of another column', () => {
+  assert.deepEqual(columnIds(['', 'a', '']), ['(no name)', 'a', '(no name) (2)'])
+  assert.deepEqual(columnIds(['', '(no name)']), ['(no name) (2)', '(no name)'])
+  assert.deepEqual(columnIds(['(no name)', '']), ['(no name)', '(no name) (2)'])
 })
 
 test('INSERT escapes a backslash where the engine reads one as an escape', () => {

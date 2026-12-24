@@ -24,8 +24,8 @@ function highlight(sql: string): ReactNode[] {
 // shortcut: console lines carry no failed flag yet, so "Errors only" matches text that says error or failed; a `failed` field from the server is used when present.
 const isErr = (l: { text: string; failed?: boolean }) => !!l.failed || /(^|\W)(error|failed|exception)(\W|$)/i.test(l.text)
 
-export function ConsolePane({ conn, items, notify, onClose }: { conn: string; items?: MenuItem[]; notify?: (m: string) => void; onClose: () => void }) {
-  const q = useQuery({ queryKey: ['console', conn], queryFn: () => api<{ time: string; text: string; failed?: boolean }[]>('GET', '/console' + qs({ conn })), refetchInterval: 2000, gcTime: 0 })
+export function ConsolePane({ sid, conn, items, notify, onClose }: { sid: string; conn: string; items?: MenuItem[]; notify?: (m: string) => void; onClose: () => void }) {
+  const q = useQuery({ queryKey: ['console', conn], queryFn: () => api<{ time: string; text: string; failed?: boolean }[]>('GET', '/console' + qs({ conn, session: sid })), refetchInterval: 2000, gcTime: 0 })
   const end = useRef<HTMLDivElement>(null)
   const [find, setFind] = useState(''), [errs, setErrs] = useState(false), [menu, setMenu] = useState<{ x: number; y: number; text: string } | null>(null)
   const lines = (q.data ?? []).filter((l) => (!errs || isErr(l)) && (!find || l.text.toLowerCase().includes(find.toLowerCase())))

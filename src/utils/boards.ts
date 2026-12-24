@@ -17,3 +17,6 @@ export function tableRef(name: string, on: { caps: { Schemas: boolean }; schema:
   const dot = on.caps.Schemas ? name.indexOf('.') : -1
   return dot > 0 ? { Schema: name.slice(0, dot), Name: name.slice(dot + 1), Kind: 'table' } : { Schema: on.caps.Schemas ? on.schema : '', Name: name, Kind: 'table' }
 }
+
+// boardSession is the session a board runs on: the workspace's, or the open one of the connection the board is bound to; '' when that is not open.
+export const boardSession = (bound: string, workspace: string, sid: string, open: Record<string, string>) => (!bound || bound === workspace ? sid : open[bound] ?? '')

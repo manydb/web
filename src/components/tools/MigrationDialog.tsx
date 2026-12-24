@@ -6,6 +6,7 @@ import { markTone } from '../../utils/migration'
 import { FIELD, HINT, INTRO, LABEL } from './form'
 import { Dialog } from '../shell/Dialogs'
 import { Select } from '../shell/Select'
+import { Sql } from '../shell/Sql'
 import { ACTIONS, ROW, msg } from '../shell/ui'
 
 type Script = { text: string; summary: string }
@@ -44,7 +45,7 @@ export function MigrationDialog({ sid, migration: m, onBack, onClose, notify }: 
         {(['up', 'down'] as const).map((k) => <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}>{k === 'up' ? 'Up script' : 'Down script'}</button>)}
       </div>
       <div className="mb-2 text-small" role="status">{s.summary ? <>Marked statements: <span className="text-edit">{s.summary}</span></> : <span className="text-ink-2">No statement in this script is marked.</span>}</div>
-      <pre className="wrap-anywhere" aria-label={tab === 'up' ? 'Up script' : 'Down script'} tabIndex={0}>{s.text.split('\n').map((l, i) => <span key={i} className={TONE[markTone(l)]}>{l + '\n'}</span>)}</pre>
+      <pre className="wrap-anywhere" aria-label={tab === 'up' ? 'Up script' : 'Down script'} tabIndex={0}>{s.text.split('\n').map((l, i) => <span key={i} className={TONE[markTone(l)]}><Sql sid={sid} text={l + '\n'} /></span>)}</pre>
       <div className={ROW}><label className={LABEL} htmlFor="mig-name">Name</label><input id="mig-name" className="flex-1 min-w-0" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !busy) save() }} /></div>
       <div className={ROW}><label className={LABEL}>Numbering</label><Select className={FIELD} look="choice" aria-label="Numbering" value={style} onChange={setStyle} options={[{ value: 'numbered', label: 'Number (000001)' }, { value: 'timestamp', label: 'Date and time (UTC)' }]} /></div>
       <div className={ROW}><span className={LABEL}>Folder</span><span className="flex-1 min-w-0 font-mono text-small wrap-anywhere" title="Set general.migrations_dir in config.toml to change it">{m.folder}</span></div>

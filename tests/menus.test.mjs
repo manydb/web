@@ -1,7 +1,7 @@
 // Run: node --test tests/menus.test.mjs
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { filterMenu, kindCaps, noSchemas, whyNot } from '../src/utils/menus.ts'
+import { filterMenu, kindCaps, whyNot } from '../src/utils/menus.ts'
 import { keyOf } from '../src/utils/links.ts'
 import { menuItems } from '../src/utils/contextmenu.ts'
 
@@ -50,10 +50,4 @@ test('a trigger with the name of a table has a key of its own', () => { // objKe
   assert.equal(keyOf({ Schema: 'S', Name: 'BOOKS', Kind: 'table' }), 'S.BOOKS')
   assert.equal(keyOf({ Schema: 'S', Name: 'BOOKS', Kind: 'trigger' }), 'S.BOOKS (trigger)')
   assert.equal(keyOf({ Schema: '', Name: 't', Kind: 'view' }), 't')
-})
-
-test('the New schema key says why it cannot, in the terms of the engine', () => {
-  assert.equal(noSchemas({ Schemas: true, NoSchemaDDL: true }, 'oracle'), 'an Oracle schema is a user: use CREATE USER / DROP USER in the SQL editor')
-  assert.equal(noSchemas({ Schemas: true }, 'mysql'), 'A schema is a database here: use New database')
-  assert.equal(noSchemas({ Schemas: false }, 'sqlite'), 'sqlite has no schemas')
 })

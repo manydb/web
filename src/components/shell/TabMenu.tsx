@@ -65,8 +65,8 @@ export function TabMenu({ x, y, items, onClose, label = 'Menu' }: { x: number; y
     else return false
     e.preventDefault(); e.stopPropagation(); return true
   }
-  const row = (it: Item, key: string | number, autoFocus = false) => (
-    <button key={key} role="menuitem" autoFocus={autoFocus} disabled={!!it[2]} title={it[2]} className={`menu-item ${danger(it[0])}`} onMouseEnter={() => setSub(null)} onClick={() => run(it[1])}>{it[0]}</button>
+  const row = (it: Item, key: string | number, autoFocus = false, inSub = false) => (
+    <button key={key} role="menuitem" autoFocus={autoFocus} disabled={!!it[2]} title={it[2]} className={`menu-item ${danger(it[0])}`} onMouseEnter={inSub ? undefined : () => setSub(null)} onClick={() => run(it[1])}>{it[0]}</button>
   )
   const subEntry = sub ? (entries[sub.i] as { group: string; items: Item[] }) : null
   return (
@@ -95,7 +95,7 @@ export function TabMenu({ x, y, items, onClose, label = 'Menu' }: { x: number; y
               root.current?.querySelector<HTMLElement>(`[data-group="${sub.i}"]`)?.focus()
             } else if (e.key === 'Tab') { onClose(); e.preventDefault(); e.stopPropagation() }
           }}>
-          {subEntry.items.map((it) => row(it, it[0]))}
+          {subEntry.items.map((it) => row(it, it[0], false, true))}
         </div>
       )}
     </Layer>

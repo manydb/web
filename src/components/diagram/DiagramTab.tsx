@@ -10,7 +10,7 @@ import { Select } from '../shell/Select'
 
 export function DiagramTab({ sid, info, focus, onStructure, onPlan }: { sid: string; info: SessionInfo; focus?: ObjRef; onStructure: (r: ObjRef) => void; onPlan: (p: Plan) => void }) {
   const [schema, setSchema] = useState('') // '' = the connection's own schema; the switcher lists the others
-  const q = useQuery({ queryKey: ['diagram', sid, info.database, info.schema, schema], queryFn: () => api<{ schema?: string; schemas?: string[]; tables: DiagramTable[] }>('GET', `/sessions/${sid}/diagram${schema ? '?schema=' + encodeURIComponent(schema) : ''}`), gcTime: 0 })
+  const q = useQuery({ queryKey: ['diagram', sid, info.database, info.schema, schema], queryFn: ({ signal }) => api<{ schema?: string; schemas?: string[]; tables: DiagramTable[] }>('GET', `/sessions/${sid}/diagram${schema ? '?schema=' + encodeURIComponent(schema) : ''}`, undefined, signal), gcTime: 0 })
   const [note, setNote] = useState('')
   const shownSchema = q.data?.schema ?? info.schema
   const colourKey = `manydb-er-colors:${info.name}/${info.database}/${shownSchema}`

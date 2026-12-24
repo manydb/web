@@ -1,7 +1,11 @@
-import { expect, test, type Page } from '@playwright/test'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { expect, test, type Locator, type Page } from '@playwright/test'
+import { forgetTables } from './state'
 
 // The connections the test server defines (e2e/server.mjs), in the order the page lists them (by name).
 const ORDER = ['frozen', 'locked', 'masked', 'shop']
+
+test.beforeEach(({ request }) => forgetTables(request))
 
 // Each test closes the sessions it opened. The server holds at most 32 and frees idle ones only after ten minutes, so a
 // run that leaves them open (--repeat-each, a longer suite) would fail at the 33rd connect.
@@ -19,7 +23,7 @@ const item = (page: Page, name: string) => page.getByRole('treeitem', { name, ex
 
 async function connect(page: Page, name: string) {
   await page.goto('/')
-  await page.getByRole('button', { name: 'Connect', exact: true }).nth(ORDER.indexOf(name)).click()
+  await page.getByRole('button', { name: /^Connect to / }).nth(ORDER.indexOf(name)).click()
   await expect(item(page, 'customers')).toBeVisible()
 }
 
@@ -160,6 +164,16 @@ test('a split editor: Save query stores the editor with the cursor, and closing 
   await page.getByRole('dialog').getByRole('textbox').fill('from the lower editor')
   await page.keyboard.press('Enter')
   expect((await saved).postDataJSON()).toMatchObject({ Name: 'from the lower editor', SQL: 'select 2 as lower_two' })
+  // both texts come back with a reload, and closing the tab asks before the second one goes
+  await page.waitForFunction(() => Object.values({ ...sessionStorage }).some((v) => String(v).includes('lower_two')))
+  await page.reload()
+  await expect(page.getByText('upper_one')).toBeVisible()
+  await expect(page.getByText('lower_two')).toBeVisible()
+  const close = page.getByRole('button', { name: /^Close Query/ }).last(), gone = page.getByRole('dialog', { name: /^Close Query/ })
+  await close.click()
+  await expect(gone).toContainText('The text of its second editor will be lost.')
+  await gone.getByRole('button', { name: 'Cancel' }).click()
+  await expect(page.getByText('lower_two')).toBeVisible()
   await split.click()
   await page.getByRole('dialog', { name: 'Close the lower editor?' }).getByRole('button', { name: 'Cancel' }).click()
   await expect(page.getByText('lower_two')).toBeVisible()
@@ -167,6 +181,8 @@ test('a split editor: Save query stores the editor with the cursor, and closing 
   await page.getByRole('dialog', { name: 'Close the lower editor?' }).getByRole('button', { name: 'Close editor' }).click()
   await expect(page.getByText('lower_two')).toHaveCount(0)
   await expect(page.getByText('upper_one')).toBeVisible()
+  await close.click() // one editor: closes as before
+  await expect(page.getByText('upper_one')).toHaveCount(0)
 })
 
 test.describe('browsing', () => {
@@ -177,7 +193,7 @@ test.describe('browsing', () => {
     await item(page, 'customers').click()
     const grid = page.getByRole('grid', { name: 'Table data' })
     await expect(grid.getByRole('gridcell', { name: 'ann@x.io' })).toBeVisible()
-    await expect(grid).toHaveAttribute('aria-rowcount', '4')
+    await expect(grid).toHaveAttribute('aria-rowcount', '5') // the header is a row
     await expect(grid.getByRole('columnheader')).toHaveText([/id/, 'name', 'email', 'city'])
     await expect(page.getByText('1–4 of 4')).toBeVisible()
   })
@@ -210,7 +226,7 @@ test.describe('browsing', () => {
     await item(page, 'customers').dblclick()
     await expect(names).toHaveText(['orders', 'customers', 'customers'])
     // from a query tab there is nothing to take the place of: the first click adds the tab, and the second adds no other.
-    // At a hand's pace: by the second click the list may have moved under the pointer (Recent has taken the table in), and the click is still this row's
+    // At a hand's pace: by the second click the server has long answered, and the click is still this row's
     await page.getByRole('button', { name: 'New query', exact: true }).first().click()
     const row = (await item(page, 'big_orders').boundingBox())!, at = [row.x + 40, row.y + row.height / 2] as const
     await page.mouse.click(...at)
@@ -218,7 +234,7 @@ test.describe('browsing', () => {
     await page.waitForTimeout(300)
     await page.mouse.down({ clickCount: 2 }); await page.mouse.up({ clickCount: 2 }) // the second press of a double click, and only that (mouse.click would press twice)
     await expect(names).toHaveText(['orders', 'customers', 'customers', 'big_orders'])
-    await expect(item(page, 'big_orders')).toBeVisible() // the second click did not fold the section the row is in
+    await expect(page.getByRole('tree', { name: 'Objects' }).getByText('big_orders', { exact: true }).last()).toBeVisible() // the second click did not fold the section the row is in
     await page.waitForTimeout(800) // the tab that waited for a double click is gone by now, and nothing else has moved
     await expect(names).toHaveText(['orders', 'customers', 'customers', 'big_orders'])
   })
@@ -268,6 +284,7 @@ test.describe('browsing', () => {
     await runSQL(page, `create table ${name} (id integer primary key)`)
     await page.getByRole('button', { name: 'Refresh the list' }).click()
     await listed.click()
+    await page.mouse.move(700, 500) // Recent takes it in once the pointer has left the list
     await expect(listed).toHaveCount(2) // under Recent and under Tables
     await runSQL(page, `drop table ${name}`)
     await page.getByRole('button', { name: 'Refresh the list' }).click()
@@ -282,6 +299,7 @@ test.describe('browsing', () => {
     await page.getByRole('button', { name: 'Refresh the list' }).click()
     await item(page, name).click()
     await expect(grid.getByRole('gridcell', { name: 'kept' })).toBeVisible()
+    await page.mouse.move(700, 500) // the row under the pointer has its buttons in its name
     // renamed: the tab that is open on it shows the same rows under the new name
     await item(page, name).click({ button: 'right' })
     await page.getByRole('menuitem', { name: 'Rename…' }).click()
@@ -323,7 +341,7 @@ test.describe('SQL editor', () => {
     await runSQL(page, 'select id, name from customers order by id')
     const res = page.getByRole('grid', { name: 'Query result' })
     await expect(res.getByRole('gridcell', { name: 'Ann' })).toBeVisible()
-    await expect(res.getByRole('row')).toHaveCount(4)
+    await expect(res.getByRole('row')).toHaveCount(5) // with the header
     await expect(page.getByText(/4 rows in \d+ ms/)).toBeVisible()
   })
 
@@ -395,8 +413,29 @@ test.describe('SQL editor', () => {
     await runSQL(page, 'select id, name from customers where 1 = 0')
     const res = page.getByRole('grid', { name: 'Query result' })
     await expect(res.getByRole('columnheader')).toHaveCount(2)
-    await expect(res.getByRole('row')).toHaveCount(0)
+    await expect(res.getByRole('row')).toHaveCount(1) // the header
     await expect(res.getByText('The query returned no rows.')).toBeVisible()
+  })
+
+  test('the menu of a result: quick look opens the cell, and without rows it says so, as copying does', async ({ page }) => {
+    await connect(page, 'shop')
+    await runSQL(page, 'select name from customers')
+    const grid = page.getByRole('grid', { name: 'Query result' }).last(), pick = (name: string) => page.getByRole('menuitem', { name, exact: true }).click()
+    await grid.locator('[data-rk]').first().locator('[data-c="0"]').click({ button: 'right' })
+    await pick('Quick look')
+    await expect(page.getByRole('dialog').getByLabel('Value of name')).toHaveValue(/./)
+    await page.keyboard.press('Escape')
+    await runSQL(page, 'select id, name from customers where 1 = 0')
+    const none = page.getByRole('grid', { name: 'Query result' }).last()
+    await none.click()
+    await page.keyboard.press('Shift+F10')
+    await pick('Quick look')
+    await expect(page.getByText('Nothing to look at: this result has no rows')).toBeVisible()
+    await none.click()
+    await page.keyboard.press('Shift+F10')
+    await pick('Copy')
+    await pick('Copy rows')
+    await expect(page.getByText('Nothing to copy')).toBeVisible()
   })
 
   test('the message and the chart replace each other', async ({ page }) => {
@@ -412,6 +451,40 @@ test.describe('SQL editor', () => {
     await expect(chart).toHaveAttribute('aria-pressed', 'false')
     await message.click()
     await expect(page.getByRole('grid', { name: 'Query result' })).toBeVisible()
+  })
+
+  test('an action on rows does nothing while the message or the chart is shown in their place', async ({ page }) => {
+    await connect(page, 'shop')
+    await runSQL(page, 'select * from customers')
+    const grid = page.getByRole('grid', { name: 'Query result' }), message = page.getByRole('button', { name: 'Message', exact: true })
+    await grid.getByRole('gridcell', { name: 'Bob' }).click()
+    await expect(page.getByRole('button', { name: 'Delete row', exact: true })).toBeEnabled()
+    await message.click()
+    for (const k of ['Delete', 'c', 'z']) {
+      await page.locator('pre[data-ctx=results]').click() // the message is of the results pane: its keys reach the rows
+      await page.keyboard.press('Control+d')
+      await page.keyboard.press(k)
+      await expect(page.getByText('The message is shown, not the rows: Message goes back to them')).toBeVisible()
+      await page.getByRole('button', { name: 'Dismiss' }).click()
+    }
+    await message.click()
+    await expect(page.getByRole('button', { name: 'Send changes' })).toBeDisabled() // nothing was marked
+    await grid.getByRole('gridcell', { name: 'Bob' }).click()
+    await page.keyboard.press('Control+d')
+    await page.keyboard.press('Delete')
+    await expect(page.getByRole('button', { name: 'Send changes' })).toBeEnabled()
+  })
+
+  test('negative values have bars that hang from the zero line', async ({ page }) => {
+    await connect(page, 'shop')
+    await runSQL(page, "-- barchart x: m, y: profit, loss\nselect 'a' as m, 10 as profit, -5 as loss union all select 'b', -20, -10")
+    await page.getByRole('button', { name: 'Chart', exact: true }).click()
+    const chart = page.getByRole('img', { name: 'Bar chart' })
+    await expect(chart).toBeVisible()
+    const bars = await chart.evaluate((svg) => { const zero = Number(svg.querySelector('line')!.getAttribute('y1')); return [...svg.querySelectorAll('path')].map((p) => { const b = p.getBBox(); return { h: b.height, above: Math.abs(b.y + b.height - zero) < 0.5, below: Math.abs(b.y - zero) < 0.5 } }) })
+    expect(bars.map((b) => (b.above ? 'up' : b.below ? 'down' : '?'))).toEqual(['up', 'down', 'down', 'down'])
+    const unit = bars[0].h / 10
+    expect(bars.map((b) => Math.round(b.h / unit))).toEqual([10, 5, 20, 10])
   })
 
   test('a saved query opened again keeps its name and is written back, and the open history shows a run', async ({ page }) => {
@@ -478,6 +551,33 @@ test('two result columns of one name: opening a cell and sorting use the column 
   await expect(page.getByRole('dialog').getByRole('textbox', { name: 'Value of id' })).toHaveValue('1')
 })
 
+// a run answers in one piece, or in a stream when many rows may come
+for (const [way, rowLimit] of [['one answer', 300], ['a stream', 5000]] as const) {
+  test(`a sort made by hand stays over Load more and is gone with the next run (${way})`, async ({ page }) => {
+    await page.route(/\/api\/sessions(\/[^/?]+)?$/, async (r) => { const a = await r.fetch(); if (r.request().method() === 'DELETE' || !a.ok()) return r.fulfill({ response: a }); await r.fulfill({ response: a, json: { ...await a.json(), rowLimit } }) })
+    await connect(page, 'shop')
+    const nums = (dir: string) => `with recursive n(id) as (select 1 union all select id + 1 from n where id < 700) select id from n order by id ${dir}`
+    const ran = page.waitForRequest((r) => r.method() === 'POST' && /\/exec(\/stream)?$/.test(r.url()))
+    await runSQL(page, nums('asc'))
+    expect((await ran).url().endsWith('/stream')).toBe(rowLimit > 1000)
+    const grid = page.getByRole('grid', { name: 'Query result' }).last(), head = grid.getByRole('columnheader').nth(0), first = grid.locator('[data-rk]').first().locator('[data-c="0"]')
+    await expect(first).toHaveText('1')
+    await head.click(); await head.click()
+    await expect(first).toHaveText('300')
+    await page.getByRole('button', { name: 'Load more', exact: true }).last().click()
+    await expect(first).toHaveText('600')
+    await expect(head).toHaveAttribute('aria-sort', 'descending')
+    // another statement in the same tab, with a column of the same name
+    await page.locator('.cm-content').last().click()
+    await page.keyboard.press('ControlOrMeta+a')
+    await page.keyboard.insertText('select id, total from orders order by id')
+    await page.getByRole('toolbar', { name: 'Query toolbar' }).last().getByRole('button', { name: 'Run all' }).click()
+    await expect(grid.getByRole('columnheader')).toHaveCount(2)
+    await expect(head).not.toHaveAttribute('aria-sort')
+    await expect(first).toHaveText('1')
+  })
+}
+
 test.describe('query builder', () => {
   test('a table and the one its key points at become a grouped query that runs and opens in the editor, by keyboard', async ({ page }) => {
     await connect(page, 'shop')
@@ -510,7 +610,7 @@ test.describe('query builder', () => {
     await page.getByRole('toolbar', { name: 'Query toolbar' }).last().getByRole('button', { name: 'Run', exact: true }).click()
     const res = page.getByRole('grid', { name: 'Query result' })
     await expect(res.getByRole('gridcell', { name: 'Ann' })).toBeVisible()
-    await expect(res.getByRole('row')).toHaveCount(1)
+    await expect(res.getByRole('row')).toHaveCount(2) // with the header
     await expect(res.getByRole('gridcell', { name: '2', exact: true })).toBeVisible() // Ann's two orders above 6
 
     // saving works from the builder too (by its shortcut, there is no button), and the tab stays tied to what it saved
@@ -602,6 +702,23 @@ test.describe('editing', () => {
     await expect(grid.getByRole('gridcell', { name: 'Do', exact: true })).toBeVisible()
   })
 
+  test('a submenu of the cell menu stays open under the pointer, and closes on another entry', async ({ page }) => {
+    await connect(page, 'locked')
+    await item(page, 'customers').click()
+    await page.getByRole('grid', { name: 'Table data' }).getByRole('gridcell', { name: 'Ann', exact: true }).click({ button: 'right' })
+    const menu = page.getByRole('menu', { name: 'Cell menu' }), sub = page.getByRole('menu', { name: 'Copy & paste' })
+    await menu.getByRole('menuitem', { name: 'Copy & paste' }).hover()
+    await sub.getByRole('menuitem').first().hover()
+    // two frames later the page has answered to the pointer
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+    await expect(sub).toBeVisible()
+    await sub.getByRole('menuitem').last().hover()
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+    await expect(sub).toBeVisible()
+    await menu.getByRole('menuitem', { name: 'Quick look' }).hover()
+    await expect(sub).toHaveCount(0)
+  })
+
   test('a formula is copied with an apostrophe in front, and pasted without it', async ({ page, context }) => {
     await context.grantPermissions(['clipboard-read', 'clipboard-write'])
     await connect(page, 'locked')
@@ -640,6 +757,44 @@ test.describe('editing', () => {
     await page.getByRole('button', { name: 'Send changes' }).click()
     await expect(page.getByText('3–4 of 4')).toBeVisible()
     await runSQL(page, 'drop table five') // the schema diff specs list the tables of this file
+  })
+
+  test('a page keeps its rows when rows are added and deleted before it', async ({ page }) => {
+    await connect(page, 'shop')
+    await runSQL(page, 'create table if not exists walk (id integer primary key); insert or ignore into walk values (10), (20), (30), (40), (50), (60), (70)')
+    await page.getByRole('button', { name: 'Refresh the list' }).click()
+    await item(page, 'walk').click()
+    await page.getByLabel('Rows per page').fill('2')
+    await page.getByLabel('Rows per page').press('Enter')
+    const cell = (v: string) => page.getByRole('grid', { name: 'Table data' }).getByRole('gridcell', { name: v, exact: true })
+    const next = page.getByRole('button', { name: 'Next page' }), prev = page.getByRole('button', { name: 'Previous page' })
+    await expect(page.getByText('1–2 of 7')).toBeVisible()
+    await next.click()
+    await expect(cell('40')).toBeVisible()
+    // elsewhere three rows come before the page and one of it goes
+    const other = await page.context().newPage() // it opens the workspace again by itself
+    await other.goto('/')
+    await expect(item(other, 'customers')).toBeVisible()
+    await runSQL(other, 'insert into walk values (1), (2), (3); delete from walk where id = 30')
+    await other.close()
+    await page.getByRole('button', { name: 'Reload', exact: true }).click()
+    await expect(cell('50')).toBeVisible() // still the rows after 20
+    await expect(cell('40')).toBeVisible()
+    await expect(page.getByText('3–4 of 9')).toBeVisible()
+    await next.click()
+    await expect(cell('70')).toBeVisible()
+    await expect(next).toBeDisabled() // by the count there would be three more
+    await prev.click()
+    await expect(cell('40')).toBeVisible()
+    await prev.click()
+    await expect(cell('20')).toBeVisible() // 10 and 20: three rows are still before them
+    await expect(prev).toBeEnabled()
+    await prev.click()
+    await prev.click()
+    await expect(cell('1')).toBeVisible()
+    await expect(prev).toBeDisabled()
+    await expect(page.getByText('1–2 of 9')).toBeVisible()
+    await runSQL(page, 'drop table walk') // the schema diff specs list the tables of this file
   })
 
   test('discarding staged changes restores the grid', async ({ page }) => {
@@ -778,6 +933,43 @@ test.describe('editing', () => {
     await expect(grid.getByRole('gridcell', { name: 'Carried', exact: true })).toBeVisible()
   })
 
+  test('a change of a row that someone else has changed is refused, and offers the new values', async ({ page }) => {
+    await connect(page, 'shop')
+    await item(page, 'customers').click()
+    const grid = page.getByRole('grid', { name: 'Table data' }).locator('visible=true'), staged = page.getByRole('region', { name: 'Staged changes' })
+    const edit = async (cell: string, to: string) => {
+      await grid.getByRole('gridcell', { name: cell, exact: true }).first().dblclick()
+      await page.getByRole('textbox', { name: 'Value of email' }).fill(to)
+      await page.getByRole('button', { name: 'Save', exact: true }).click()
+    }
+    await edit('ann@x.io', 'mine-1'); await edit('cy@x.io', 'mine-3')
+    // someone else writes to the row of Cy, the second change; a server with [table] check_changed answers so
+    const message = 'email of customers id=3 was changed by someone else after the row was loaded'
+    await page.route('**/apply', (r) => r.fulfill({ status: 400, json: { error: `statement 2: ${message}`, partial: false, stale: { change: 2, columns: ['email'], message } } }))
+    await page.route('**/rows', async (r) => { const a = await r.fetch(), b = await a.json(); await r.fulfill({ response: a, json: { ...b, cells: b.cells.map((c: string[]) => c.map((v) => (v === 'cy@x.io' ? 'theirs' : v))) } }) })
+    const offer = page.getByRole('dialog', { name: 'Nothing was saved' })
+    await staged.getByRole('button', { name: 'Send changes' }).click()
+    await expect(offer).toContainText(message)
+    await offer.getByRole('button', { name: 'Cancel' }).click()
+    await expect(staged).toContainText('mine-1'); await expect(staged).toContainText('mine-3')
+    await staged.getByRole('button', { name: 'Send changes' }).click()
+    await offer.getByRole('button', { name: 'Reload, keep my changes' }).click()
+    await expect(page.getByText('Reloaded: email of id=3 is theirs now (it was cy@x.io), yours is mine-3')).toBeVisible()
+    await expect(grid.getByRole('gridcell', { name: 'mine-3', exact: true })).toBeVisible()
+    await staged.getByRole('button', { name: 'Send changes' }).click()
+    await offer.getByRole('button', { name: 'Drop my change of this row' }).click()
+    await expect(grid.getByRole('gridcell', { name: 'theirs', exact: true })).toBeVisible()
+    await expect(staged).toContainText('mine-1'); await expect(staged).not.toContainText('mine-3')
+  })
+
+  test('what the driver says about a page of a table is shown', async ({ page }) => {
+    await connect(page, 'shop')
+    const note = '2 of the documents have a longer text in city than its index keeps'
+    await page.route('**/rows', async (r) => { const a = await r.fetch(); await r.fulfill({ response: a, json: { ...await a.json(), message: note } }) })
+    await item(page, 'customers').click()
+    await expect(page.getByText(note)).toBeVisible()
+  })
+
   test('a reconnect goes back to the open database, or keeps the old session', async ({ page }) => {
     await connect(page, 'shop')
     await item(page, 'customers').click()
@@ -819,6 +1011,103 @@ test.describe('editing', () => {
     await expect(page.getByRole('tab', { name: 'ok 1 drop table parts_in' })).toBeVisible()
   })
 
+  test('import: a file dropped on the open dialog is the dialog\'s', async ({ page }, info) => {
+    await connect(page, 'shop')
+    await item(page, 'customers').click()
+    const file = (name: string, text: string) => { const f = info.outputPath(name); writeFileSync(f, text); return f }
+    const a = file('a.csv', 'name,city\nZed,Bern\n'), b = file('b.csv', 'name,city\nYan,Lima\nXia,Lyon\n'), png = file('c.png', 'x')
+    const cdp = await page.context().newCDPSession(page)
+    const drop = async (f: string, x: number, y: number) => { // a drag from the file manager
+      for (const type of ['dragEnter', 'dragOver', 'drop'] as const) await cdp.send('Input.dispatchDragEvent', { type, x, y, data: { items: [], files: [f], dragOperationsMask: 1 } })
+    }
+    const on = async (l: Locator) => { const r = (await l.boundingBox())!; return [r.x + r.width / 2, r.y + r.height / 2] as const }
+    const dlg = page.getByRole('dialog', { name: 'Import into customers' }), field = dlg.getByLabel('File', { exact: true }), shown = () => field.evaluate((e: HTMLInputElement) => e.files?.[0]?.name)
+    await page.getByRole('button', { name: 'More actions', exact: true }).click()
+    await page.getByRole('menuitem', { name: /^Import/ }).click()
+    await drop(a, ...await on(field))
+    await expect(dlg).toHaveCount(1)
+    await expect(dlg.getByText('Preview of 1 row from a.csv')).toBeVisible()
+    expect(await shown()).toBe('a.csv')
+    await drop(b, ...await on(dlg.getByRole('heading'))) // anywhere on it
+    await expect(dlg).toHaveCount(1)
+    await expect(dlg.getByText('Preview of 2 rows from b.csv')).toBeVisible()
+    expect(await shown()).toBe('b.csv')
+    await drop(png, ...await on(dlg.getByRole('heading')))
+    await expect(dlg.getByText('Drop a CSV, JSON, SQL or Parquet file')).toBeVisible()
+    expect(await shown()).toBe('b.csv')
+    await dlg.getByRole('button', { name: 'Cancel' }).click()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await page.getByRole('button', { name: 'Export', exact: true }).first().click() // another dialog of the tab: nothing behind it takes the file, and the page stays
+    await expect(page.getByRole('dialog')).toHaveCount(1)
+    await drop(a, ...await on(page.getByRole('dialog').getByRole('heading')))
+    await expect(page.getByRole('dialog')).toHaveCount(1)
+    await expect(dlg).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await drop(a, ...await on(page.getByRole('grid', { name: 'Table data' }))) // the table itself still takes one
+    await expect(dlg.getByText('Preview of 1 row from a.csv')).toBeVisible()
+  })
+
+  test('import: the columns mapped by hand stay mapped when an option changes', async ({ page }) => {
+    await connect(page, 'shop')
+    await runSQL(page, 'create table people_in (id integer primary key, name text, email text, score numeric, note text)')
+    await expect(page.getByRole('tab', { name: /^ok 1 create table/ })).toBeVisible()
+    await item(page, 'people_in').click()
+    await page.getByRole('button', { name: 'More actions', exact: true }).click()
+    await page.getByRole('menuitem', { name: /^Import/ }).click()
+    const dlg = page.getByRole('dialog', { name: 'Import into people_in' }), at = (c: string) => dlg.getByRole('button', { name: `Map ${c}`, exact: true })
+    await dlg.getByLabel('File', { exact: true }).setInputFiles({ name: 'people.csv', mimeType: 'text/csv', buffer: Buffer.from('name,mail,score,remark\nZed,zed@x.io,,r1\nYan,yan@x.io,5,none\n') })
+    for (const [c, to] of [['mail', 'email'], ['remark', 'note'], ['name', 'skip']]) {
+      await at(c).click()
+      await page.getByRole('menuitemradio', { name: to, exact: true }).click()
+    }
+    const kept = async () => { await expect(at('name')).toHaveText('skip'); await expect(at('mail')).toHaveText('email'); await expect(at('score')).toHaveText('score'); await expect(at('remark')).toHaveText('note') }
+    await kept()
+    const again = async (change: () => Promise<void>) => { const read = page.waitForResponse('**/import/preview'); await change(); await read } // every option reads the preview again
+    await again(() => dlg.getByLabel('Empty is NULL').check())
+    await kept()
+    await again(() => dlg.getByLabel('Keep formula apostrophe').check())
+    await kept()
+    await again(() => dlg.getByLabel('NULL as').fill('none'))
+    await kept()
+    await again(() => dlg.getByLabel('Header row').uncheck())
+    await expect(dlg.getByText('Your choice for mail, remark, name is not used: the file or people_in no longer has the column.')).toBeVisible()
+    await again(() => dlg.getByLabel('Header row').check())
+    await kept()
+    await again(() => dlg.getByLabel('Create the table').check())
+    await expect(at('mail')).toHaveText('mail')
+    await again(() => dlg.getByLabel('Create the table').uncheck())
+    await kept()
+    await dlg.getByRole('button', { name: 'Import', exact: true }).click()
+    await expect(dlg.getByText('Done. 2 rows in 1 batch.')).toBeVisible()
+    await dlg.getByRole('button', { name: 'Close' }).last().click()
+    const rows = page.getByRole('grid', { name: 'Table data' }).getByRole('row')
+    await expect(rows.filter({ hasText: 'zed@x.io' })).toHaveText(/1\s*NULL\s*zed@x\.io\s*NULL\s*r1/)
+    await expect(rows.filter({ hasText: 'yan@x.io' })).toHaveText(/2\s*NULL\s*yan@x\.io\s*5\s*NULL/)
+    await runSQL(page, 'drop table people_in')
+    await expect(page.getByRole('tab', { name: 'ok 1 drop table people_in' })).toBeVisible()
+  })
+
+  test('import: a file with semicolons puts its delimiter in the field, once', async ({ page }) => {
+    await connect(page, 'shop')
+    await item(page, 'customers').click()
+    await page.getByRole('button', { name: 'More actions', exact: true }).click()
+    await page.getByRole('menuitem', { name: /^Import/ }).click()
+    const dlg = page.getByRole('dialog', { name: 'Import into customers' }), delimiter = dlg.getByLabel('Delimiter')
+    await dlg.getByLabel('File', { exact: true }).setInputFiles({ name: 'semi.csv', mimeType: 'text/csv', buffer: Buffer.from('id;name\n901;"a, b"\n902;"say ""x"""\n') })
+    await expect(delimiter).toHaveValue(';')
+    await expect(dlg.getByText('The file looks like it is separated by ";". The field Delimiter has it now.')).toBeVisible()
+    await expect(dlg.getByText('Preview of 2 rows from semi.csv')).toBeVisible()
+    await expect(dlg.getByRole('cell', { name: 'say "x"' })).toBeVisible()
+    await delimiter.fill(',') // the user knows better: it stays, and the error names the delimiter
+    await expect(dlg.getByRole('alert')).toContainText('bare "')
+    await expect(dlg.getByText(/^Read with the delimiter ",".*separated by ";"\.$/)).toBeVisible()
+    await expect(delimiter).toHaveValue(',')
+    await dlg.getByLabel('File', { exact: true }).setInputFiles({ name: 'tabs.tsv', mimeType: 'text/csv', buffer: Buffer.from('id\tname\n901\tx\n') })
+    await expect(delimiter).toHaveValue('\t')
+    await expect(dlg.getByText('Preview of 1 row from tabs.tsv')).toBeVisible()
+  })
+
   test('rows are read only while the primary key column is hidden, and the page says why', async ({ page }) => {
     await connect(page, 'masked')
     await item(page, 'customers').click()
@@ -834,8 +1123,26 @@ test.describe('editing', () => {
     await expect(page.getByRole('dialog').getByRole('button', { name: 'Save', exact: true })).toHaveCount(0)
     await page.keyboard.press('Escape')
     await columns.click()
-    await page.getByRole('checkbox', { name: 'id', exact: true }).check() // the choice is remembered per table: put it back
+    await page.getByRole('checkbox', { name: 'id', exact: true }).check()
     await expect(page.getByRole('button', { name: 'Add row' })).toBeVisible()
+  })
+
+  test('a column hidden just before the tab is closed, or the page left, stays hidden', async ({ page }) => {
+    await connect(page, 'shop')
+    const grid = page.getByRole('grid', { name: 'Table data' }), heads = grid.getByRole('columnheader')
+    const toggle = async (name: string) => { await page.getByRole('button', { name: /^Columns/ }).click(); await page.getByRole('checkbox', { name, exact: true }).click(); await page.keyboard.press('Escape') }
+    await item(page, 'orders').dblclick()
+    await expect(heads).toHaveCount(4)
+    await toggle('placed')
+    await expect(heads).toHaveCount(3)
+    await page.getByRole('button', { name: 'Close orders' }).click()
+    await expect(grid).toHaveCount(0)
+    await item(page, 'orders').dblclick()
+    await expect(heads).toHaveText([/id/, 'customer_id', 'total'])
+    await toggle('total')
+    await expect(heads).toHaveCount(2)
+    await page.reload()
+    await expect(heads).toHaveText([/id/, 'customer_id'])
   })
 
   test('a committed change is undone from the history, with a warning when the row changed since', async ({ page }) => {
@@ -915,7 +1222,10 @@ test.describe('editing', () => {
     await page.getByRole('grid', { name: 'Query result' }).last().getByRole('gridcell', { name: '1', exact: true }).first().click({ button: 'right' })
     await page.getByRole('menuitem', { name: /^Export…/ }).click()
     await expect(page.getByRole('dialog').getByText('Only the first 600 rows are exported: the query returns more.')).toBeVisible()
-    await page.keyboard.press('Escape')
+    const got = page.waitForEvent('download')
+    await page.getByRole('dialog').getByRole('button', { name: 'Export', exact: true }).click()
+    expect((await got).suggestedFilename()).toMatch(/-first-600-rows\.csv$/)
+    await expect(page.getByText('Export saved: only the first 600 rows, the query returns more')).toBeVisible()
     await expect(order).toHaveCount(0)
     await runSQL(page, nums + 'random()')
     await button.click()
@@ -1031,7 +1341,7 @@ test.describe('layout', () => {
     await expect(page.getByText('4 connections')).toBeVisible()
     await expect(page.getByRole('button', { name: 'Resume' })).toHaveCount(0)
     expect(await page.evaluate(() => sessionStorage.getItem('manydb-open'))).toBe('{}') // forgotten, not just hidden
-    await expect(page.getByRole('button', { name: 'Connect', exact: true })).toHaveCount(4)
+    await expect(page.getByRole('button', { name: /^Connect to / })).toHaveCount(4)
   })
 })
 
@@ -1103,7 +1413,7 @@ test.describe('keyboard', () => {
     await page.keyboard.press('ControlOrMeta+Enter')
     await expect(grid).toBeFocused()
     await page.keyboard.press('ArrowDown')
-    await expect(grid.getByRole('row').nth(1)).toHaveAttribute('aria-selected', 'true')
+    await expect(grid.locator('[data-rk]').nth(1)).toHaveAttribute('aria-selected', 'true')
     await page.keyboard.press('Enter')
     await page.keyboard.press('Tab') // saves, and edits the next cell
     await expect(page.getByRole('textbox', { name: 'Value of email' })).toBeFocused()
@@ -1134,11 +1444,77 @@ test.describe('keyboard', () => {
     await expect(page.getByRole('toolbar', { name: 'Query toolbar' })).toBeVisible()
   })
 
+  test('the panel after the prefix shows every key at once, the focused pane first, and counts what a small window leaves out', async ({ page }) => {
+    await connect(page, 'shop')
+    await item(page, 'orders').click()
+    await page.getByRole('grid', { name: 'Table data' }).getByRole('gridcell', { name: '10.5', exact: true }).click()
+    const panel = page.getByRole('status', { name: 'Keys after the prefix' })
+    // the keys that lie wholly inside the panel and the window
+    const seen = () => panel.evaluate((el) => {
+      const b = el.getBoundingClientRect(), all = [...el.querySelectorAll('[data-key]')]
+      return { all: all.length, inside: all.filter((x) => { const r = x.getBoundingClientRect(); return r.top >= Math.max(0, b.top) && r.bottom <= Math.min(innerHeight, b.bottom) }).length }
+    })
+    await page.keyboard.press('Control+d')
+    await expect(panel).toContainText('add row')
+    const full = await seen()
+    expect(full.all).toBeGreaterThan(80)
+    expect(full.inside).toBe(full.all)
+    await expect(panel).not.toContainText('more')
+    await expect(panel.locator('[data-key]').filter({ hasText: 'go to tab' })).toHaveText('1-9go to tab')
+    const text = await panel.innerText()
+    expect(text.indexOf('add row')).toBeLessThan(text.indexOf('Global'))
+    await page.keyboard.press('Escape')
+    await expect(panel).toHaveCount(0)
+    await page.setViewportSize({ width: 800, height: 500 })
+    await page.keyboard.press('Control+d')
+    await expect(panel).toContainText(/… \d+ more: C-d \? lists them all/)
+    const cut = await seen()
+    expect(cut.inside).toBe(cut.all)
+    await expect(panel).toContainText(`… ${full.all - cut.all} more`)
+    await expect(panel).toContainText('add row')
+    await page.keyboard.press('Escape')
+  })
+
+  test('the connection menu opened by its key takes the keys, and gives the focus back', async ({ page }) => {
+    let slow = false
+    await page.route('**/api/connections', async (r) => { if (slow) await new Promise((d) => setTimeout(d, 600)); await r.continue() })
+    await connect(page, 'shop')
+    slow = true
+    await page.reload() // the start page has read the list of connections already
+    await item(page, 'orders').click()
+    const grid = page.getByRole('grid', { name: 'Table data' }), menu = page.getByRole('menu', { name: 'Connections' }), entry = (n: string) => menu.getByRole('menuitem', { name: n })
+    const press = async (k: string) => { await page.keyboard.press('Control+d'); await page.keyboard.press(k) }
+    await grid.getByRole('gridcell', { name: '10.5', exact: true }).click()
+    await press('Shift+K')
+    await expect(menu).toBeFocused() // the list is still on its way
+    await page.keyboard.press('Enter')
+    await expect(entry('shop')).toBeFocused()
+    await page.keyboard.press('End')
+    await page.keyboard.press('ArrowUp')
+    await expect(entry('MCP activity')).toBeFocused()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await page.keyboard.press('Escape') // one press, also with a cell selected
+    await expect(menu).toHaveCount(0)
+    await expect(grid).toBeFocused()
+    await expect(grid.locator('[data-rk][aria-selected=true]')).toContainText('10.5')
+    // from the editor: what is typed does not reach the SQL
+    await page.getByRole('button', { name: 'New query', exact: true }).first().click()
+    const sql = page.locator('.cm-content').last()
+    await sql.click()
+    await page.keyboard.insertText('select 1')
+    await press('Shift+K')
+    await expect(entry('shop')).toBeFocused()
+    await page.keyboard.type('pg')
+    await page.keyboard.press('Escape')
+    await expect(sql).toBeFocused()
+    await expect(sql).toHaveText('select 1')
+  })
+
   test('focus left and right reach the object list and the grid, and a menu gives the focus back', async ({ page }) => {
     await connect(page, 'shop')
     await item(page, 'orders').click()
     const grid = page.getByRole('grid', { name: 'Table data' })
-    await expect(grid).toHaveAttribute('aria-rowcount', '3')
+    await expect(grid).toHaveAttribute('aria-rowcount', '4')
     await grid.focus()
     await page.keyboard.press('ArrowDown')
     await page.keyboard.press('Shift+F10')
@@ -1270,6 +1646,19 @@ test.describe('tools added with the new engines', () => {
     await runSQL(page, 'select count(*) as n from customers')
     await expect(page.getByRole('grid', { name: 'Query result' }).last().getByRole('gridcell', { name: '4' })).toBeVisible()
   })
+  test('schema diff writes its statements to an editor tab, a drop as a comment', async ({ page }) => {
+    await connect(page, 'shop')
+    await runSQL(page, 'create table if not exists tab_only_here (id integer primary key)')
+    await expect(page.getByRole('tablist', { name: 'Results' }).getByRole('tab')).toHaveCount(1)
+    await anything(page, 'Schema diff')
+    const dialog = page.getByRole('dialog')
+    await dialog.getByRole('button', { name: 'In connection' }).click()
+    await page.getByText('masked', { exact: true }).last().click()
+    await dialog.getByRole('button', { name: 'Open in editor' }).click()
+    await expect(dialog).toBeHidden()
+    await expect(page.locator('.cm-content:visible')).toContainText('-- DROP TABLE "tab_only_here";')
+    await runSQL(page, 'drop table tab_only_here')
+  })
   test('schema diff saves an up and a down file, with the statement that loses data marked', async ({ page }) => {
     await connect(page, 'shop')
     await runSQL(page, 'create table if not exists mig_only_here (id integer primary key, note text)')
@@ -1295,6 +1684,132 @@ test.describe('tools added with the new engines', () => {
     await expect(page.getByRole('grid', { name: 'Query result' }).last().getByRole('gridcell', { name: '2' })).toBeVisible()
   })
 
+
+  test('a panel added to a board shows at once', async ({ page }) => {
+    await connect(page, 'shop')
+    const boards = (method: string, body?: object) => page.evaluate(async ([method, body]) => {
+      const headers = { 'Content-Type': 'application/json', Authorization: 'Bearer ' + (sessionStorage.getItem('manydb-token') ?? '') }
+      return (await fetch('/api/boards/Grows', { method: method as string, headers, body: body && JSON.stringify(body) })).status
+    }, [method, body] as const)
+    expect(await boards('PUT', { Name: 'Grows', RefreshSecs: 0, Vars: [], Panels: [{ Title: 'Orders', Kind: 'number', Query: 'SELECT count(*) FROM orders' }] })).toBe(200) // it never refreshes by itself
+    try {
+      await anything(page, 'Metrics')
+      const panel = (title: string) => page.locator('section').filter({ has: page.getByRole('button', { name: `Run ${title} alone` }) })
+      await expect(panel('Orders')).toContainText('3')
+      const form = page.getByRole('dialog', { name: 'Add a panel to Grows' })
+      await page.getByRole('button', { name: 'Add panel…' }).click()
+      await form.getByLabel('Panel title').fill('People')
+      await form.getByLabel('Query').fill('SELECT count(*) FROM customers')
+      await form.getByRole('button', { name: 'Save' }).click()
+      await expect(panel('People')).toContainText('4')
+      await expect(panel('Orders')).toContainText('3')
+
+      await page.getByRole('button', { name: 'Add panel…' }).click() // an input comes with its default
+      await form.getByLabel('Panel title').fill('Town')
+      await form.getByRole('button', { name: 'Kind' }).click()
+      await page.getByRole('menuitemradio', { name: 'input' }).click()
+      await form.getByLabel('Variable').fill('town')
+      await form.getByLabel('Default').fill('Oslo')
+      await form.getByRole('button', { name: 'Save' }).click()
+      await expect(page.getByRole('textbox', { name: 'Town' })).toHaveValue('Oslo')
+    } finally { await boards('DELETE') }
+  })
+
+  test('a board bound to a connection runs there, and nowhere while that connection is not open', async ({ page }) => {
+    const boards = (method: string, path: string, body?: object) => page.evaluate(async ([method, path, body]) => {
+      const headers = { 'Content-Type': 'application/json', Authorization: 'Bearer ' + (sessionStorage.getItem('manydb-token') ?? '') }
+      return (await fetch('/api/boards' + path, { method: method as string, headers, body: body && JSON.stringify(body) })).status
+    }, [method, path, body] as const)
+    await connect(page, 'shop')
+    const panel = { Title: 'file', Kind: 'table', Query: 'SELECT file FROM pragma_database_list' }
+    expect(await boards('PUT', '/Bound', { Name: 'Bound', RefreshSecs: 0, Connection: 'masked', Vars: [], Panels: [panel] })).toBe(200)
+    try {
+      await anything(page, 'Metrics')
+      await expect(page.getByText('connection "masked" is not open: connect to it first (this board runs there)')).toBeVisible()
+      await expect(page.getByRole('button', { name: 'Refresh', exact: true })).toBeDisabled()
+      await expect(page.getByRole('cell', { name: /\.db$/ })).toHaveCount(0)
+      await page.getByRole('button', { name: 'Connect to masked' }).click()
+      await expect(page.getByRole('cell', { name: /masked\.db$/ })).toBeVisible()
+      await expect(page.getByRole('button', { name: 'Run on connection' })).toHaveText('masked')
+
+      await page.getByRole('button', { name: 'Run on connection' }).click() // elsewhere only when asked, and the page says so
+      await page.getByRole('menuitemradio', { name: 'shop' }).click()
+      await expect(page.getByRole('cell', { name: /shop\.db$/ })).toBeVisible()
+      await expect(page.getByText('This board belongs to masked')).toBeVisible()
+    } finally { await boards('DELETE', '/Bound') }
+  })
+
+  test('an exporter panel writes every row of its query, more than the row limit', async ({ page }) => {
+    await connect(page, 'shop')
+    const send = (method: string, body?: object) => page.evaluate(async ([m, b]) => {
+      const headers = { 'Content-Type': 'application/json', Authorization: 'Bearer ' + (sessionStorage.getItem('manydb-token') ?? '') }
+      return (await fetch('/api/boards/Files', { method: m as string, headers, body: b && JSON.stringify(b) })).status
+    }, [method, body] as const)
+    const Query = 'with recursive r(i) as (select 1 union all select i + 1 from r where i < 1000) select i from r'
+    expect(await send('PUT', { Name: 'Files', RefreshSecs: 0, Vars: [], Panels: [{ Title: 'All of them', Kind: 'exporter', Query, format: 'csv' }] })).toBe(200)
+    try {
+      await anything(page, 'Metrics')
+      const got = page.waitForEvent('download')
+      await page.getByRole('button', { name: 'All of them', exact: true }).click()
+      const file = await got
+      expect(file.suggestedFilename()).not.toContain('first')
+      expect(readFileSync(await file.path(), 'utf8').trim().split('\n')).toHaveLength(1001)
+      await expect(page.getByText('Export saved', { exact: true })).toBeVisible()
+    } finally { await send('DELETE') }
+  })
+
+  test('a board that takes longer than its refresh time is read once at a time, shows its numbers, and stops when it is closed', async ({ page }) => {
+    await connect(page, 'shop')
+    const send = (method: string, body?: object) => page.evaluate(async ([m, b]) => {
+      const headers = { 'Content-Type': 'application/json', Authorization: 'Bearer ' + (sessionStorage.getItem('manydb-token') ?? '') }
+      return (await fetch('/api/boards/Slow', { method: m as string, headers, body: b && JSON.stringify(b) })).status
+    }, [method, body] as const)
+    expect(await send('PUT', { Name: 'Slow', RefreshSecs: 1, Vars: [], Panels: [{ Title: 'People', Kind: 'number', Query: 'SELECT count(*) FROM customers' }] })).toBe(200)
+    let on = 0, most = 0, asked = 0, stopped = 0
+    page.on('requestfailed', (r) => { if (r.url().endsWith('/boards/run')) stopped++ })
+    await page.route('**/boards/run', async (r) => { asked++; most = Math.max(most, ++on); await new Promise((d) => setTimeout(d, 3500)); on--; await r.continue().catch(() => {}) })
+    try {
+      await anything(page, 'Metrics')
+      await expect(page.getByText('Reading the panels…')).toBeVisible()
+      await expect(page.getByText(/^Running for \d+ s$/)).toBeVisible()
+      await page.getByRole('button', { name: 'Refresh', exact: true }).click() // the same panels are on their way
+      const panel = page.locator('section').filter({ has: page.getByRole('button', { name: 'Run People alone' }) })
+      await expect(panel).toContainText('4')
+      expect([asked, most, stopped]).toEqual([1, 1, 0])
+      await expect.poll(() => asked).toBe(2) // the next tick
+      await expect(panel).toContainText('4') // the last numbers stay
+      await page.getByRole('button', { name: 'Close Metrics' }).click()
+      await expect.poll(() => stopped).toBe(1)
+    } finally { await page.unroute('**/boards/run'); await send('DELETE') }
+  })
+
+  test('a panel that writes is not saved, and one that a board has already does not hide the others', async ({ page }) => {
+    await connect(page, 'shop')
+    const put = (panels: object[]) => page.evaluate(async (Panels) => { // without the session, as a file written by hand
+      const headers = { 'Content-Type': 'application/json', Authorization: 'Bearer ' + (sessionStorage.getItem('manydb-token') ?? '') }
+      return (await fetch('/api/boards/Mixed', { method: 'PUT', headers, body: JSON.stringify({ Name: 'Mixed', RefreshSecs: 0, Vars: [], Panels }) })).status
+    }, panels)
+    const good = { Title: 'People', Kind: 'number', Query: 'SELECT count(*) FROM customers' }
+    expect(await put([good])).toBe(200)
+    try {
+      await anything(page, 'Metrics')
+      const panel = (title: string) => page.locator('section').filter({ has: page.getByRole('button', { name: `Run ${title} alone` }) })
+      await expect(panel('People')).toContainText('4')
+      await page.getByRole('button', { name: 'Add panel…' }).click()
+      const form = page.getByRole('dialog', { name: 'Add a panel to Mixed' })
+      await form.getByLabel('Panel title').fill('Bad')
+      await form.getByLabel('Query').fill('DELETE FROM orders WHERE id < 0')
+      await form.getByRole('button', { name: 'Save' }).click()
+      await expect(page.getByText('panel "Bad" is not read-only; boards only run read-only queries')).toBeVisible()
+      await expect(form.getByLabel('Query')).toHaveValue('DELETE FROM orders WHERE id < 0') // still open
+      await form.getByRole('button', { name: 'Cancel' }).click()
+
+      expect(await put([{ Title: 'Bad', Kind: 'number', Query: 'DELETE FROM orders WHERE id < 0' }, good])).toBe(200)
+      await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+      await expect(panel('Bad')).toContainText('panels must be read-only')
+      await expect(panel('People')).toContainText('4')
+    } finally { await page.evaluate(() => fetch('/api/boards/Mixed', { method: 'DELETE', headers: { Authorization: 'Bearer ' + (sessionStorage.getItem('manydb-token') ?? '') } })) }
+  })
 
   test('a query and a board are published into a shared folder, and pushed only after a look at what goes', async ({ page }) => {
     await connect(page, 'shop')
@@ -1370,6 +1885,32 @@ test('Enter in the editor keeps the word just typed; an arrow key or Tab takes a
   expect((await text()).split('\n')[2].trim()).toBe('customers')
 })
 
+test('running a statement closes the completion list, which would lie over the result', async ({ page }) => {
+  await connect(page, 'shop')
+  await page.getByRole('button', { name: 'New query', exact: true }).first().click()
+  const ed = page.locator('.cm-content').last(), list = page.locator('.cm-tooltip-autocomplete'), rows = page.getByRole('grid', { name: 'Query result' })
+  await ed.click()
+  await page.keyboard.insertText('select 7 as n')
+  await expect(list).toBeVisible()
+  await page.keyboard.press('ControlOrMeta+Enter')
+  await expect(list).toHaveCount(0)
+  await expect(rows.getByRole('gridcell', { name: '7', exact: true })).toBeVisible()
+  await expect(ed).toBeFocused() // nothing but the run closed it
+  // the list still being made when the statement runs does not open over its result
+  await page.keyboard.press('ControlOrMeta+a')
+  await page.keyboard.insertText('select 8 as n')
+  await page.keyboard.press('ControlOrMeta+Enter')
+  await expect(rows.getByRole('gridcell', { name: '8', exact: true })).toBeVisible()
+  await page.waitForTimeout(500)
+  await expect(list).toHaveCount(0)
+  // as in the terminal, every action closes it, and "complete" opens it
+  await page.keyboard.press('Control+d'); await page.keyboard.press('Control+Space')
+  await expect(list).toBeVisible()
+  await page.keyboard.press('Control+d'); await page.keyboard.press('Alt+g')
+  await expect(list).toHaveCount(0)
+  await expect(ed).toBeFocused()
+})
+
 test.describe('structure', () => {
   test('Delete on a column works with the first click', async ({ page }) => {
     await connect(page, 'locked')
@@ -1382,4 +1923,22 @@ test.describe('structure', () => {
     await expect(page.getByRole('button', { name: 'Preview changes' })).toBeEnabled()
     await page.getByRole('button', { name: 'Discard', exact: true }).click()
   })
+})
+
+// {order: 1} in capitals names another field: an editor that holds no SQL has no formatter, by button or by key
+test('beautify is for SQL editors only', async ({ page }) => {
+  await page.route(/\/api\/sessions(\/[^/?]+)?$/, async (r) => { const a = await r.fetch(); if (r.request().method() === 'DELETE' || !a.ok()) return r.fulfill({ response: a }); const s = await a.json(); if (s.caps) Object.assign(s.caps, { Editor: 'mongo', Dialect: 'mongo' }); await r.fulfill({ response: a, json: s }) })
+  await connect(page, 'shop')
+  await page.getByRole('button', { name: 'New query', exact: true }).first().click()
+  const text = 'db.c.deleteMany({order: {$ne: 8}})', editor = page.locator('.cm-content').last()
+  await editor.click()
+  await page.keyboard.insertText(text)
+  await expect(page.getByRole('button', { name: 'Split down', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: /^(Beautify|Uglify)$/ })).toHaveCount(0)
+  for (const key of ['i', 'Shift+I']) {
+    await page.keyboard.press('Control+d')
+    await page.keyboard.press(key)
+    await expect(page.getByText('beautify works on SQL editors only').first()).toBeVisible()
+    await expect(editor).toHaveText(text)
+  }
 })

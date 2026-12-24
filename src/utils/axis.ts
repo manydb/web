@@ -16,3 +16,15 @@ export function axisLabels(labels: string[], room: number, most = 12): string[] 
   const whole = l.map((x) => cut(x, most)), step = Math.ceil((Math.max(...whole.map((x) => x.length)) + 1) / room)
   return whole.map((x, i) => (i % step === 0 ? x : ''))
 }
+
+// scaleRoom is the room left of a line for the numbers of its scale, which start 2 pixels in: the longest one and a gap
+// before the first point. ch is the width of a character, least the room it has in any case.
+export function scaleRoom(labels: string[], ch: number, least: number): number {
+  return Math.max(least, Math.ceil(2 + ch * Math.max(...labels.map((l) => l.length)) + 8))
+}
+
+// valueScale gives the height of a value on a chart drawn between top and foot (both in pixels, down the page). Zero is always on it.
+export function valueScale(values: number[], top: number, foot: number): { min: number; max: number; y: (v: number) => number } {
+  const min = values.reduce((a, b) => Math.min(a, b), 0), max = values.reduce((a, b) => Math.max(a, b), 0) || (min < 0 ? 0 : 1) // nothing but zeros stands on the foot
+  return { min, max, y: (v) => foot - ((v - min) / (max - min)) * (foot - top) }
+}
