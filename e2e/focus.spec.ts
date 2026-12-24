@@ -23,6 +23,7 @@ async function anything(page: Page, name: string) {
 
 test.beforeEach(async ({ page, request }) => {
   await forgetTables(request)
+  await page.route('**/api/state/tabs*', (r) => r.fulfill({ json: r.request().method() === 'GET' ? [] : {} })) // not the tabs of an earlier test
   await page.goto('/')
   await page.getByRole('button', { name: /^Connect to / }).nth(3).click()
   await expect(page.getByRole('treeitem', { name: 'customers', exact: true }).last()).toBeVisible()
@@ -50,8 +51,11 @@ test('a tab that comes to the front by key has the focus', async ({ page }) => {
   await moves(page, 'previous tab', /^customers/)
   await press(page, '3')
   await moves(page, 'the third tab', /^orders/)
+  await press(page, '[')
+  await press(page, '[')
+  await moves(page, 'two tabs back', /^customers/)
   await press(page, ']')
-  await moves(page, 'next tab', /^customers/)
+  await expect(page.locator('.cm-content:visible')).toBeFocused()
   await press(page, '3')
   await moves(page, 'the third tab again', /^orders/)
 
@@ -75,8 +79,9 @@ test('the workspace that the keys go to has the focus', async ({ page }) => {
   await anything(page, 'customers')
   await moves(page, 'the first workspace', /^customers/)
   await page.goto('/')
-  await page.getByRole('button', { name: /^Connect to / }).nth(1).click()
+  await page.getByRole('button', { name: 'Connect to masked', exact: true }).click()
   await expect(page).toHaveURL(/\/s\//)
+  await expect(page.getByRole('treeitem', { name: 'customers', exact: true }).last()).toBeVisible()
   await anything(page, 'orders')
   await moves(page, 'the second workspace', /^orders/)
   await press(page, '}')
