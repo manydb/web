@@ -75,8 +75,14 @@ export function StructureEditor({ sid, caps, obj, notify, onPlan, columns: given
   const edited = dirty(d, on), moved = loaded && !creating && edited && dirty(on, base)
   useEffect(() => {
     if (!loaded || on === base) return
-    if (!edited) { setOn(base); setD(base) } else if (!creating && !moved) setOn(base)
+    if (!edited) take(base, base); else if (!creating && !moved) setOn(base)
   }, [loaded, base, on, edited, moved]) // eslint-disable-line react-hooks/exhaustive-deps
+  // take puts another draft in place. The keys act on the row that had the focus last, by its number: it is looked up in the new one
+  const take = (next: Draft, of: Draft) => {
+    const { sec, i } = cur.current, list = (x: Draft): { orig: string }[] => (sec === 'columns' ? x.cols : sec === 'indexes' ? x.idx : x.fks), was = list(d)[i]
+    if (was) cur.current = { sec, i: list(next).findIndex((r) => (was.orig ? r.orig === was.orig : r === was)) }
+    setD(next); setOn(of)
+  }
   const qc = useQueryClient()
 
   const changed = creating || edited
@@ -85,7 +91,7 @@ export function StructureEditor({ sid, caps, obj, notify, onPlan, columns: given
   useEffect(() => () => onDirty?.(false), []) // eslint-disable-line react-hooks/exhaustive-deps -- leaving the view drops the draft, so the tab is clean again
   const [err, setErr] = useState(''), [busy, setBusy] = useState(false)
   // Reload: the draft goes now, not when an answer differs from what was read before, which it may never do; what was said was about it
-  useEffect(() => { setErr(''); if (!creating) { setD(base); setOn(base) } }, [nonce]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setErr(''); if (!creating) take(base, base) }, [nonce]) // eslint-disable-line react-hooks/exhaustive-deps
   const cur = useRef<{ sec: Sec; i: number }>({ sec: 'columns', i: 0 })
   const focus = (sec: Sec, i: number) => () => { cur.current = { sec, i } }
 
@@ -109,12 +115,12 @@ export function StructureEditor({ sid, caps, obj, notify, onPlan, columns: given
   const discard = async () => {
     if (creating || !edited) return
     const q = discardQuestion(changeCount(d, on))
-    if (!q || (await confirm(q, undefined, 'Discard'))) { setD(baseNow.current); setOn(baseNow.current); setErr('') }
+    if (!q || (await confirm(q, undefined, 'Discard'))) { take(baseNow.current, baseNow.current); setErr('') }
   }
   const baseNow = useRef(base); baseNow.current = base
   const carry = () => {
     const { d: next, left, both } = carryOver(d, on, base)
-    setD(next); setOn(base)
+    take(next, base)
     setErr([left.length && `Not carried over, because it is gone from the table: your change of ${left.join(', ')}.`, both.length && `Changed by you and in the table: ${both.join(', ')}. Your version is in the draft.`].filter(Boolean).join('\n'))
   }
   const ops = {

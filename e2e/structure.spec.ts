@@ -316,6 +316,12 @@ test('an unsent draft stays when a statement changes the table: it is carried ov
   await expect(page.getByRole('alert').filter({ hasText: 'Not carried over' })).toContainText('column b')
   const names = () => page.getByLabel(/^Column \d+ name$/).evaluateAll((l) => l.map((x) => (x as HTMLInputElement).value))
   expect(await names()).toEqual(['id', 'a2', 'draftcol', 'zz'])
+  // the keys act on the row that had the focus last, wherever it stands now
+  await page.keyboard.press('Control+d'); await page.keyboard.press('Delete')
+  await expect(page.getByLabel(/^Column \d+ name$/)).toHaveCount(3)
+  expect(await names()).toEqual(['id', 'a2', 'zz'])
+  await page.keyboard.press('Control+d'); await page.keyboard.press('i')
+  await page.getByLabel('Column 4 name').fill('draftcol')
 
   // and it can be sent
   await button(page, 'Preview changes').click()
