@@ -7,6 +7,7 @@ import { keepBreaks } from '../../utils/lineBreaks'
 import { manyLines } from '../../utils/failure'
 import { isLarge } from '../../utils/binary'
 import { isCut } from '../../utils/cutcell'
+import { isCutGeom } from '../../utils/geom'
 import { hardToType, ownWay } from '../../utils/bidi'
 import { markOrder } from '../../utils/visible'
 import { Icon } from '../shell/Icon'
@@ -16,6 +17,7 @@ import { Splitter } from '../shell/Splitter'
 type Props = {
   columns: ResultCol[]
   cells: (string | null)[] // the cursor row as the server sent it
+  geom?: Record<number, string> // the text of the ones that hold a geometry
   edited?: Record<string, Val> // pending edits on the cursor row
   row: string | number | null // which row it is: another value is another row, null = none is selected. What is typed belongs to the row it was typed for
   rows: number // how many rows the selection holds: an edit applies to every one of them
@@ -46,7 +48,7 @@ export const notKept = (col: string) => `What was typed for ${col} was not kept:
 
 // RowDetail is the side panel for the cursor row: every field, edited in place. With several rows selected (shift-click / shift-arrows)
 // an edit is applied to the field in every selected row, one pending change per row. Quick values are EMPTY / NULL / DEFAULT / NOW(); JSON gets PRETTY / MINIFY.
-export function RowDetail({ columns, cells, edited, row, rows, editable, cursorCol, fieldQ, onFieldQ, best, pretty, onSet, onOpen, onLost, onClose }: Props) {
+export function RowDetail({ columns, cells, geom, edited, row, rows, editable, cursorCol, fieldQ, onFieldQ, best, pretty, onSet, onOpen, onLost, onClose }: Props) {
   const hasRow = row !== null
   const [editing, setEditing] = useState<{ row: string | number; id: string; name: string; was: string } | null>(null) // was: the value it started from; the one under it may change
   const [draft, setDraft] = useState('')
@@ -60,7 +62,7 @@ export function RowDetail({ columns, cells, edited, row, rows, editable, cursorC
     setEditing(null)
     if (draft !== editing.was) onLost(editing.name)
   }, [row]) // eslint-disable-line react-hooks/exhaustive-deps
-  const begin = (c: ResultCol, id: string, val: string | null) => { if (!editable) return; if (manyLines(val) || isLarge(val) || isCut(val) || hardToType(val ?? '')) return onOpen(id); setEditing({ row: row!, id, name: c.name, was: val ?? '' }); setDraft(val ?? '') }
+  const begin = (c: ResultCol, id: string, val: string | null) => { if (!editable) return; if (manyLines(val) || isLarge(val) || isCut(val) || (val !== null && val === geom?.[columns.indexOf(c)] && isCutGeom(val)) || hardToType(val ?? '')) return onOpen(id); setEditing({ row: row!, id, name: c.name, was: val ?? '' }); setDraft(val ?? '') }
   const commit = (name: string) => { const was = editing?.was ?? ''; setEditing(null); const v = keepBreaks(was, draft); if (v !== was) onSet(name, v) }
   const quick = (name: string, v: Val) => { setEditing(null); onSet(name, v) }
   return (
@@ -73,7 +75,7 @@ export function RowDetail({ columns, cells, edited, row, rows, editable, cursorC
         {!hasRow && <div className="px-3.5 py-3 text-ink-2">Select a row to see its fields.</div>}
         {hasRow && columns.map((c, i) => {
           const id = idOf(c), ed = edited?.[c.name], hit = best === id || (!best && follow === id)
-          const val = show(ed, cells[i])
+          const val = geom?.[i] ?? show(ed, cells[i])
           const open = editing?.id === id && editing.row === row
           return (
             <div key={id} ref={hit ? hitRef : undefined} aria-current={hit || undefined} data-edited={ed !== undefined ? '' : undefined} className={`pl-3.5 pr-2.5 py-[7px] border-b border-hair ${editable && !open ? 'cursor-pointer' : ''} ${ed !== undefined ? 'shadow-[inset_2px_0_0_var(--edit)]' : ''} ${hit ? 'bg-tint' : editable && !open ? 'hover:bg-hover' : ''}`}

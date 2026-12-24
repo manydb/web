@@ -27,7 +27,7 @@ import { ImportDialog } from '../tools/ImportDialog'
 import { PageDialog } from './PageDialog'
 import { pageBefore } from '../../utils/paging'
 import { SetValueDialog } from './SetValueDialog'
-import { DROP_ROW_EDITS, discardQuestion, droppedEdits, dupVals, elements, emptyPend, goneColumns, insertsBody, leftOver, lostSources, moveSources, newerValues, pendCount, rowsAway, rowsText, sameElement, savedPart, selectedRows, takeStep, toggleMarks, wholeRows, withoutColumns, type Insert, type Pend, type Step } from '../../utils/pending'
+import { DROP_ROW_EDITS, addUnder, discardQuestion, droppedEdits, dupVals, elements, emptyPend, goneColumns, inPlace, insertsBody, leftOver, lostSources, moveSources, newerValues, pendCount, rowAbove, rowsAway, rowsText, sameElement, savedPart, selectedRows, storedRow, takeStep, toggleMarks, wholeRows, withNew, withoutColumns, type Insert, type Pend, type Step } from '../../utils/pending'
 import { SortDialog } from './SortDialog'
 import { TabMenu } from '../shell/TabMenu'
 import { Tree } from './Tree'
@@ -36,8 +36,10 @@ import { BulkUpdateDialog } from '../tools/BulkUpdateDialog'
 import { ColumnDialog, planMoveColumn } from '../tools/ColumnDialogs'
 import { copiedColumn, copyText, formatRows, plainText, readClip, withoutHeader, type CopyFormat } from '../../utils/copy'
 import { cellsAs, columnText, rectOf, rectSize } from '../../utils/selection'
+import { copiedGeom, geomText, rowGeom } from '../../utils/geom'
 import { cutAmong, cutStart, isCut } from '../../utils/cutcell'
 import { columnDef, columnTip, listOf, menuItems } from '../../utils/contextmenu'
+import { systemCaps, systemNote, systemTables } from '../../utils/system'
 import { cfg } from '../../utils/config'
 import { carriedOf, letGo, type Carried } from '../../utils/carry'
 import { cancelled, downHint, mayHaveSaved, READ_AGAIN, readAgain, savedOf, saveFailed, staleOf, structureNote } from '../../utils/failure'
@@ -62,7 +64,9 @@ const GONE = 'The row of that cell is not on the page any more'
 const KEPT = 'Your unsent changes to the rows are kept.' // they are state of the tab, outside every part that can fail
 
 // initFilters: what the tab starts with, in place of the filters remembered for the table. again: they are the ones it was left with, so the filter bar is as it was left too
-export function DataTab({ sid, info, meta, obj, notify, active, initFilters, again, initView, carry, onHold, onFollow, onDirty, onFilters, onSql, onRenamed }: { carry?: string; onHold?: (get: () => Carried | null) => void; onSql?: (sql: string) => void; onRenamed?: (name: string) => void; sid: string; info: SessionInfo; meta: Meta; obj: ObjRef; notify: (m: string) => void; active?: boolean; initFilters?: FilterSet; again?: boolean; initView?: View; onFollow?: (ref: ObjRef, f: FilterSet) => void; onDirty?: (dirty: boolean, lost?: number) => void; onFilters?: (f: FilterSet) => void }) {
+export function DataTab({ sid, info: session, meta, obj, notify, active, initFilters, again, initView, carry, onHold, onFollow, onDirty, onFilters, onSql, onRenamed }: { carry?: string; onHold?: (get: () => Carried | null) => void; onSql?: (sql: string) => void; onRenamed?: (name: string) => void; sid: string; info: SessionInfo; meta: Meta; obj: ObjRef; notify: (m: string) => void; active?: boolean; initFilters?: FilterSet; again?: boolean; initView?: View; onFollow?: (ref: ObjRef, f: FilterSet) => void; onDirty?: (dirty: boolean, lost?: number) => void; onFilters?: (f: FilterSet) => void }) {
+  const system = systemTables(session.caps.Dialect, obj.Schema)
+  const info = useMemo(() => (system ? { ...session, caps: systemCaps(session.caps, obj.Schema) } : session), [session, system, obj.Schema])
   const base = `/sessions/${sid}`
   const refQ = qs({ schema: obj.Schema, name: obj.Name, kind: obj.Kind })
   const stateQ = qs({ session: sid, conn: info.name, db: info.database, table: recentKey(obj) })
@@ -131,6 +135,7 @@ export function DataTab({ sid, info, meta, obj, notify, active, initFilters, aga
   const now = useMemo((): Pend => ({ edits, deletes, inserts }), [edits, deletes, inserts])
   const nowRef = useRef(now); nowRef.current = now
   const sent = useRef<Pend>(now) // the changes the last plan was made from
+  const stored = useRef<Insert[]>([]) // the new rows of the last commit, until the rows are read again
   const setPend = (p: Pend) => { setEdits(p.edits); setDeletes(p.deletes); setInserts(p.inserts) }
   const record = () => { undone.current = []; const p = nowRef.current; if (hist.current.at(-1)?.p !== p) hist.current.push({ id: 't', p }) } // before a change; one that touches several rows is one step
   const colRef = useRef(0)
@@ -262,7 +267,7 @@ export function DataTab({ sid, info, meta, obj, notify, active, initFilters, aga
   // a change is addressed by the whole primary key: while part of it is hidden the rows are read only (the server refuses the plan)
   const keyHidden = (cols.data ?? []).filter((c) => c.PK && hidden.includes(c.Name)).map((c) => c.Name).join(', ')
   const res = useMemo(() => (rowsQ.data?.editable && keyHidden ? { ...rowsQ.data, editable: false } : rowsQ.data), [rowsQ.data, keyHidden])
-  const readOnlyWhy = rowsQ.data?.editable && keyHidden ? `The primary key column ${keyHidden} is hidden. Show it (Columns) to edit the rows.` : 'These rows cannot be edited: the table has no usable primary key, or the connection is read only.'
+  const readOnlyWhy = rowsQ.data?.editable && keyHidden ? `The primary key column ${keyHidden} is hidden. Show it (Columns) to edit the rows.` : system ? systemNote(obj.Schema) : 'These rows cannot be edited: the table has no usable primary key, or the connection is read only.'
   const stale = rowsQ.isPlaceholderData // the previous page stays on screen while reloading, but its server snapshot may be gone
   const pending = Object.keys(edits).length + deletes.size + inserts.length
   useEffect(() => { onDirty?.(pending > 0 || structDirty, structDirty ? 1 : 0) }, [pending, structDirty]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -319,7 +324,7 @@ export function DataTab({ sid, info, meta, obj, notify, active, initFilters, aga
   const rowIdx = (k: string) => keyed.byKey.get(k) ?? -1
   const openCell = (t: CellTarget) => { // a table without a primary key opens read only: say why, once
     if (rowsQ.data?.editable && keyHidden) { if (!keyTold.current) { keyTold.current = true; notify(readOnlyWhy) } }
-    else if (res && !res.editable && obj.Kind === 'table' && !res.columns.some((c) => c.pk) && !noPkTold.current) { noPkTold.current = true; notify(res.message || 'This table has no primary key, so rows cannot be edited here.') } // message: the server could not read the column details
+    else if (res && !res.editable && obj.Kind === 'table' && (system || !res.columns.some((c) => c.pk)) && !noPkTold.current) { noPkTold.current = true; notify(res.message || (system ? readOnlyWhy : 'This table has no primary key, so rows cannot be edited here.')) } // message: the server could not read the column details
     openAt(t)
   }
   const unorderedTold = useRef(false)
@@ -341,13 +346,16 @@ export function DataTab({ sid, info, meta, obj, notify, active, initFilters, aga
     const first = seen.current === undefined, at = elements(info.caps.Dialect, res), was = first ? carried?.was : elements(info.caps.Dialect, seen.current)
     seen.current = res
     if (!first && !keyed.hasKey) { setSelected(null); if (cell && !cell.waiting) { setCell(null); notify(GONE) } } // row numbers: they are other rows now
+    const mine = stored.current.find((n) => 'n' + n.id === selected) // the cursor is on a row that was sent: it goes to where the row is now, or to the one it stood under
+    stored.current = []
+    if (mine && keyed.hasKey) { const k = keyed.keys[storedRow(mine, res.columns, res.cells)] ?? mine.under; if (k && keyed.byKey.has(k)) goTo(k) }
     if ((first && !carried) || (!Object.keys(edits).length && !deletes.size && !inserts.length)) return
     const stays = (k: string) => keyed.byKey.has(k) && sameElement(was, at, k)
     const gone = [...Object.keys(edits), ...deletes].filter((k) => !keyed.hasKey || !stays(k)).length
     if (!keyed.hasKey) { setEdits({}); setDeletes(new Set()) }
     else { setEdits((e) => Object.fromEntries(Object.entries(e).filter(([k]) => stays(k)))); setDeletes((d) => new Set([...d].filter(stays))) }
     const src = moveSources(inserts, (k) => (keyed.hasKey && keyed.byKey.has(k) ? k : undefined))
-    if (src.lost) setInserts(src.inserts)
+    if (src.inserts.some((n, i) => n !== inserts[i])) setInserts(src.inserts)
     const noCol = info.caps.Document ? [] : goneColumns({ edits, deletes, inserts }, [...res.columns.map((c) => c.name), ...hidden, ...(cols.data ?? []).filter((c) => c.Invisible).map((c) => c.Name)]) // a document may just lack the field; a copied row has the hidden and INVISIBLE columns too
     if (noCol.length) { setEdits((e) => withoutColumns(e, noCol)); setInserts((l) => l.map((n) => ({ ...n, vals: withoutColumns({ v: n.vals }, noCol).v ?? {} }))) }
     if (gone || src.lost || noCol.length) { hist.current = []; undone.current = [] }
@@ -358,9 +366,8 @@ export function DataTab({ sid, info, meta, obj, notify, active, initFilters, aga
 
   const rows: GridRow[] = useMemo(() => {
     if (!res) return []
-    const server = res.cells.map((cells, i): GridRow => ({ key: keyed.keys[i], cells, state: deletes.has(keyed.keys[i]) ? 'deleted' : 'clean' }))
-    const fresh = inserts.map((n): GridRow => ({ key: 'n' + n.id, cells: res.columns.map(() => ''), state: 'new' }))
-    return [...server, ...fresh]
+    const server = res.cells.map((cells, i): GridRow => ({ key: keyed.keys[i], cells, state: deletes.has(keyed.keys[i]) ? 'deleted' : 'clean', geom: res.shown?.[i] }))
+    return withNew(server, inserts, (n) => ({ key: 'n' + n.id, cells: res.columns.map(() => ''), state: 'new', geom: res.shown && n.from ? copiedGeom(res.columns, n.vals, { cells: res.cells[rowIdx(n.from)] ?? [], geom: res.shown[rowIdx(n.from)] }) : undefined }))
   }, [res, keyed, deletes, inserts])
   const editedAll: Edits = useMemo(() => {
     const m: Edits = { ...edits }
@@ -412,6 +419,7 @@ export function DataTab({ sid, info, meta, obj, notify, active, initFilters, aga
 
   // every pending change as a diff line, so nothing is sent unseen
   type Mark = { id: string; kind: 'update' | 'delete' | 'insert'; where: string; col?: string; from?: string | null; to?: string | null; detail?: string; revert: () => void }
+  const spatial = cfg<boolean>(meta, 'table', 'decodeSpatial', true) !== false // geometries show as text
   const marks: Mark[] = useMemo(() => {
     if (!res) return []
     const pkIdx = res.columns.map((c, i) => (c.pk ? i : -1)).filter((i) => i >= 0)
@@ -428,7 +436,7 @@ export function DataTab({ sid, info, meta, obj, notify, active, initFilters, aga
       for (const [col, v] of Object.entries(set)) {
         const ci = res.columns.findIndex((c) => c.name === col)
         out.push({
-          id: `u${key}.${col}`, kind: 'update', where: at(key), col, from: cells[ci] ?? null, to: show(v, null),
+          id: `u${key}.${col}`, kind: 'update', where: at(key), col, from: (spatial && res.shown?.[rowIdx(key)]?.[ci]) || (cells[ci] ?? null), to: show(v, null),
           revert: () => setEdits((e) => { const { [col]: _gone, ...rest } = e[key]; const n = { ...e }; if (Object.keys(rest).length) n[key] = rest; else delete n[key]; return n }),
         })
       }
@@ -438,7 +446,7 @@ export function DataTab({ sid, info, meta, obj, notify, active, initFilters, aga
       out.push({ id: 'n' + n.id, kind: 'insert', where: 'new row', detail: vals.length ? vals.join(', ') : 'column defaults', revert: () => setInserts((l) => l.filter((x) => x.id !== n.id)) })
     }
     return out
-  }, [res, keyed, edits, deletes, inserts])
+  }, [res, keyed, edits, deletes, inserts, spatial])
 
   const onEdit = (key: string, col: string, v: Val) => {
     if (key[0] !== 'n' && !keyedNow.current.byKey.has(key)) return notify('Not changed: that row is not on the page any more') // it was read again meanwhile
@@ -450,6 +458,7 @@ export function DataTab({ sid, info, meta, obj, notify, active, initFilters, aga
   const step = (from: Step[], to: Step[], none: string) => {
     if (blocked()) return
     const p = takeStep(from, to, 't', now); if (!p) return notify(none)
+    const above = rowAbove(rows, selected, p); if (above) goTo(above)
     const here = (k: string) => keyed.byKey.has(k) // a reload may have taken rows of an earlier state away
     setPend({ edits: Object.fromEntries(Object.entries(p.edits).filter(([k]) => here(k))), deletes: new Set([...p.deletes].filter(here)), inserts: p.inserts })
   }
@@ -462,7 +471,7 @@ export function DataTab({ sid, info, meta, obj, notify, active, initFilters, aga
 
   // the cursor goes to a row as an arrow key takes it there: the grid shows the row and drops the shift-selected rectangle. setSelected alone does neither
   const goTo = (key: string, col = cc()) => { setSelected(key); setFocusCell({ row: key, col, n: ++focusN.current }) }
-  const addRow = () => { record(); const id = nextId.current++; setInserts((l) => [...l, { id, vals: {} }]); goTo('n' + id, Math.max(0, res?.columns.findIndex((c) => !c.pk) ?? 0)) }
+  const addRow = (under = selected) => { record(); const id = nextId.current++; setInserts((l) => addUnder(l, [{ id, vals: {} }], under)); goTo('n' + id, Math.max(0, res?.columns.findIndex((c) => !c.pk) ?? 0)) }
   // the row actions cover the shift-selected rows, else the cursor row
   useEffect(() => { setMarked((m) => (m.size ? new Set() : m)) }, [rowsQ.data])
   const picked = selectedRows(rows, cursor.range, selected, marked), keepRows = picked.length > 0 && picked.every((r) => r.state === 'deleted')
@@ -490,7 +499,7 @@ export function DataTab({ sid, info, meta, obj, notify, active, initFilters, aga
       const { like, from } = r.state === 'new' ? inserts.find((n) => 'n' + n.id === r.key)! : { like: w?.like ?? res.docs?.[rowIdx(r.key)], from: r.key }
       return { id: nextId.current++, like, from, vals: r.state === 'new' ? { ...editedAll[r.key] } : { ...dupVals(res.columns, cellsOf(r), editedAll[r.key], show, like), ...w?.vals } }
     })
-    setInserts((l) => [...l, ...add]); goTo('n' + add[0].id)
+    setInserts((l) => addUnder(l, add, picked[picked.length - 1].key)); goTo('n' + add[0].id)
   }
   const del = () => {
     if (!picked.length || (picked.some((r) => r.state !== 'clean') && blocked())) return // a new row, or a mark that is taken back, may be on its way
@@ -506,7 +515,7 @@ export function DataTab({ sid, info, meta, obj, notify, active, initFilters, aga
     const cells = res?.cells[rowIdx(k)] ?? []
     return Object.fromEntries((res?.columns ?? []).flatMap((c, i) => (c.pk ? [[c.name, cells[i] ?? '']] : [])))
   }
-  const body = () => ({
+  const body = ({ edits, deletes, inserts }: Pend) => ({
     resultId: res?.resultId,
     updates: Object.entries(edits).filter(([k]) => !deletes.has(k)).map(([k, set]) => ({ row: rowIdx(k), set, key: keyOfRow(k) })),
     deletes: [...deletes].map(rowIdx),
@@ -514,8 +523,8 @@ export function DataTab({ sid, info, meta, obj, notify, active, initFilters, aga
     ...insertsBody(inserts, rowIdx),
   })
   const makePlan = async (): Promise<Plan | null> => {
-    sent.current = now
-    try { return await api<Plan>('POST', `${base}/plan`, body()) } catch (e) { if (readAgain(e)) { setNonce((n) => n + 1); notify(READ_AGAIN) } else if (staleOf(e)) void offer(e); else notify(e instanceof Error ? e.message : String(e)); return null }
+    sent.current = inPlace(now, rows)
+    try { return await api<Plan>('POST', `${base}/plan`, body(sent.current)) } catch (e) { if (readAgain(e)) { setNonce((n) => n + 1); notify(READ_AGAIN) } else if (staleOf(e)) void offer(e); else notify(e instanceof Error ? e.message : String(e)); return null }
   }
   // offer: someone else changed a row since it was loaded, so the change was refused. The rows can be read again under the staged changes, or
   // without the refused one.
@@ -545,6 +554,7 @@ export function DataTab({ sid, info, meta, obj, notify, active, initFilters, aga
     if (!own && renamed.current) { setNonce((n) => n + 1); onRenamed?.(renamed.current); return notify(`Renamed to ${renamed.current}`) }
     setNonce((n) => n + 1); cols.refetch(); tell()
     if (own) {
+      stored.current = sent.current.inserts
       const { p, late } = leftOver(sent.current, nowRef.current)
       clearPending(p) // what was changed while the rest was on its way is still to send
       return notify(late ? 'Changes sent. A new row was changed while it was being sent: that change is not in it' : pendCount(p) ? 'Changes sent, except what you changed since' : 'Changes sent')
@@ -614,8 +624,8 @@ export function DataTab({ sid, info, meta, obj, notify, active, initFilters, aga
     const ci = name ? res.columns.findIndex((c) => c.name === name) : cc()
     if (ci < 0) return
     const get = await wholeValue(rows, [ci]); if (!get) return
-    const n = rows.filter((r) => r.state !== 'new').length
-    copyText(columnText(n, ci, (r, c) => get(rows[r], c))).then(() => notify(copiedColumn(n, res.columns[ci].name, offset > 0 || hasNext ? 'the table has more rows' : '')), (e) => notify(String(e)))
+    const loaded = rows.filter((r) => r.state !== 'new'), n = loaded.length
+    copyText(columnText(n, ci, (r, c) => get(loaded[r], c))).then(() => notify(copiedColumn(n, res.columns[ci].name, offset > 0 || hasNext ? 'the table has more rows' : '')), (e) => notify(String(e)))
   }
   // column header menu: the entries come from meta.menus.header; col is the header it was opened on
   const filterColumn = (col: string) => {
@@ -668,7 +678,7 @@ export function DataTab({ sid, info, meta, obj, notify, active, initFilters, aga
     const lines = withoutHeader(await clipRows(res.columns.length > 1 ? meta.config.csv : undefined), res.columns.map((c) => c.name)); if (!lines.length) return
     record()
     const made = lines.map((cells) => { const id = nextId.current++; return { id, vals: Object.fromEntries(cells.slice(0, res.columns.length).map((v, i) => [res.columns[i].name, asVal(v)])) } })
-    setInserts((l) => [...l, ...made]); goTo('n' + made[made.length - 1].id)
+    setInserts((l) => addUnder(l, made, selected)); goTo('n' + made[0].id)
     notify(`Pasted ${made.length} row${made.length === 1 ? '' : 's'}`)
   }
   async function pasteCells() {
@@ -735,7 +745,7 @@ export function DataTab({ sid, info, meta, obj, notify, active, initFilters, aga
   const canChange = (f: () => void) => (res?.editable ? f() : notify(readOnlyWhy))
   const keyActions: Record<string, () => void> = {
     reload_tab: reload, filters: () => setShowBar(!showBar), columns: () => colsMenu.current?.toggle(),
-    add_row: () => (view === 'structure' ? structCtl.current?.add() : canChange(addRow)), duplicate_rows: () => canChange(duplicate), delete_rows: () => (view === 'structure' ? structCtl.current?.del() : canChange(del)),
+    add_row: () => (view === 'structure' ? structCtl.current?.add() : canChange(() => addRow())), duplicate_rows: () => canChange(duplicate), delete_rows: () => (view === 'structure' ? structCtl.current?.del() : canChange(del)),
     // the keys act on the view that shows, like the terminal's: a structure draft is always previewed first, so commit opens the same dialog
     commit: () => (view === 'structure' ? previewStructure() : commit()), preview: () => (view === 'structure' ? previewStructure() : previewSql()), discard: () => (view === 'structure' ? structCtl.current?.discard() : discard()),
     undo: () => (view === 'structure' ? notify(NO_UNDO) : step(hist.current, undone.current, 'Nothing to undo')), redo: () => (view === 'structure' ? notify(NO_UNDO) : step(undone.current, hist.current, 'Nothing to redo')),
@@ -808,7 +818,7 @@ export function DataTab({ sid, info, meta, obj, notify, active, initFilters, aga
           {nMarked > 0 && <span className="flex items-center gap-0.5 pl-1 text-ink-2 whitespace-nowrap" role="status"><b className="mr-1 font-semibold text-ink tabular-nums">{nMarked}</b>marked<button className="btn-ghost btn-icon" aria-label="Clear the marks" title="Clear the marks (Esc)" onClick={() => setMarked(new Set())}><Icon n="x" /></button></span>}
           {nMarked > 0 && <button onClick={() => setToSet(selRows.map((r) => r.key))} title="Set one column of the marked rows to a value">Set value…</button>}
           {/* while rows are marked the group is about them, and short: it must not grow so much that marking the first row wraps the bar and pushes the grid down */}
-          {nMarked === 0 && <button onClick={addRow} title="Add a row (saved on Send changes)">Add row</button>}
+          {nMarked === 0 && <button onClick={() => addRow()} title="Add a row (saved on Send changes)">Add row</button>}
           <button onClick={duplicate} disabled={!picked.length} title={nMarked ? `Duplicate the ${rowsText(nMarked)} that ${nMarked === 1 ? 'is' : 'are'} marked` : 'Duplicate the selected rows'}>Duplicate{!nMarked && picked.length > 1 ? ` ${rowsText(picked.length)}` : ''}</button>
           <button onClick={del} disabled={!picked.length} className={keepRows ? '' : 'hover:text-del'} title={keepRows ? 'Keep the selected rows' : nMarked ? `Delete the ${rowsText(nMarked)} that ${nMarked === 1 ? 'is' : 'are'} marked (sent with Send changes)` : 'Mark the selected rows for deletion'}>{keepRows ? 'Keep' : 'Delete'}{nMarked ? '' : ` ${rowsText(picked.length)}`}</button>
         </div>}
@@ -845,10 +855,10 @@ export function DataTab({ sid, info, meta, obj, notify, active, initFilters, aga
             {res ? <Grid colRef={colRef} columns={res.columns} rows={rows} sort={sort} onSort={onSort} edited={editedAll} editable={res.editable} onOpen={openCell} pretty={!!meta.config.table.AutoPrettyJSON}
               empty={<div className="sticky left-0 py-14 px-8 max-w-[46ch] text-ink-2 text-title leading-normal font-sans">
                 <p className="m-0">{hasActive ? 'No rows match these filters.' : res.editable ? 'This table has no rows yet.' : 'This table has no rows.'}</p>
-                <p className="mt-3 mb-0 flex gap-2">{hasActive ? <button onClick={() => change<FilterSet>(setFilters)({ Filters: [], Or: false })}>Clear the filters</button> : res.editable ? <button className="btn-primary" onClick={addRow}>Add a row</button> : null}</p>
+                <p className="mt-3 mb-0 flex gap-2">{hasActive ? <button onClick={() => change<FilterSet>(setFilters)({ Filters: [], Or: false })}>Clear the filters</button> : res.editable ? <button className="btn-primary" onClick={() => addRow()}>Add a row</button> : null}</p>
               </div>}
               selected={selected} onSelect={setSelected} marked={marked} onMark={res.editable && !stale ? mark : undefined} onSpace={() => setDetail(!detail)} onHeaderMenu={(col, x, y) => setHmenu({ col, x, y })}
-              zebra={!!cfg(meta, 'table', 'alternatingRows', false)} spatial={cfg<boolean>(meta, 'table', 'decodeSpatial', true) !== false} colTips={colTips} onCellMenu={(x, y) => setCmenu({ x, y })} onAddRow={() => res.editable && !stale && addRow()} onAddColumn={addColumn}
+              zebra={!!cfg(meta, 'table', 'alternatingRows', false)} spatial={spatial} colTips={colTips} onCellMenu={(x, y) => setCmenu({ x, y })} onAddRow={() => res.editable && !stale && addRow(null)} onAddColumn={addColumn}
               widths={pxWidths} onResize={onResize} focusCell={focusCell} onCursor={(col, r) => setCursor((c) => (c.col === col && JSON.stringify(c.range) === JSON.stringify(r) ? c : { col, range: r }))} onFind={gridFind} /> : <div className="flex-1" />}
             </Boundary>
             {marks.length > 0 && (
@@ -907,7 +917,7 @@ export function DataTab({ sid, info, meta, obj, notify, active, initFilters, aga
             </div></div>
           </div>
           <Boundary name="Row details" dialog onClose={() => setDetail(false)}>
-          {detail && res && <RowDetail columns={res.columns} cells={selRow?.cells ?? []} edited={selRow ? editedAll[selRow.key] : undefined} rows={selRows.length} editable={!!res.editable && !stale && !!selRow && selRow.state !== 'deleted'}
+          {detail && res && <RowDetail columns={res.columns} cells={selRow?.cells ?? []} geom={spatial ? rowGeom(selRow, (i) => show(editedAll[selRow!.key]?.[res.columns[i].name], selRow!.cells[i])) : undefined} edited={selRow ? editedAll[selRow.key] : undefined} rows={selRows.length} editable={!!res.editable && !stale && !!selRow && selRow.state !== 'deleted'}
             cursorCol={cc()} fieldQ={fieldQ} onFieldQ={setFieldQ} best={best} pretty={!!meta.config.table.AutoPrettyJSON} row={selRow ? selRow.key : null} onLost={(c) => notify(notKept(c))}
             onSet={(col, v) => selRows.forEach((r) => onEdit(r.key, col, v))} onOpen={(col) => selRow && openAt({ row: selRow.key, col, readOnly: !res.editable || selRow.state === 'deleted' })} onClose={() => setDetail(false)} />}
           </Boundary>
@@ -918,7 +928,7 @@ export function DataTab({ sid, info, meta, obj, notify, active, initFilters, aga
         const r = rows.find((x) => x.key === cell.row); const ci = res.columns.findIndex((c) => c.name === cell.col)
         const value = r && ci >= 0 ? show(editedAll[r.key]?.[cell.col], cell.whole ?? r.cells[ci]) : null
         return r && ci >= 0 ? <CellEditor key={`${cell.row}:${cell.col}:${!!cell.waiting}`} col={cell.col} readOnly={cell.readOnly || cell.waiting || isCut(value)} note={cell.waiting ? 'The rows are being read again. The cell can be edited when they are there.' : undefined} value={value}
-          imagePreview={cfg<boolean>(meta, 'table', 'imagePreview', true) !== false} decodeSpatial={cfg<boolean>(meta, 'table', 'decodeSpatial', true) !== false}
+          imagePreview={cfg<boolean>(meta, 'table', 'imagePreview', true) !== false} geom={spatial ? geomText(r, ci, value) : undefined}
           onDone={(v, move) => { opening.current++; setCell(null); if (v !== undefined) onEdit(cell.row, cell.col, v); if (move) nextCell(cell, move) }} /> : null
       })()}
       </Boundary>

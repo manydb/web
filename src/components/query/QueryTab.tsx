@@ -39,7 +39,7 @@ import { foldedIndexes, loadHashes, saveHashes, stmtHash } from '../../utils/fol
 import { sensitive } from '../../utils/workspaces'
 import { ItemMenu } from '../grid/ItemMenu'
 import { cellMatches, findNext as findCell, replaceIn } from '../../utils/gridfind'
-import { deleteOrder, discardQuestion, dupVals, editedMap, emptyPend, leftOver, lostSources, newerValues, onNewRows, rowsMoved, pendCount, pendOf, planBody, rowNo, rowsAway, savedPart, setEdit, toggleDelete, takeStep, selectedRows, rowsText, type Step, type Pend } from '../../utils/pending'
+import { addUnder, deleteOrder, discardQuestion, dupVals, editedMap, emptyPend, inPlace, leftOver, lostSources, newerValues, onNewRows, rowsMoved, pendCount, pendOf, planBody, rowAbove, rowNo, rowsAway, savedPart, setEdit, storedRow, toggleDelete, takeStep, selectedRows, rowsText, withNew, type Step, type Pend } from '../../utils/pending'
 import { CellEditor, type CellTarget } from '../grid/CellEditor'
 import { ExplainDialog } from './ExplainDialog'
 import { atLimit } from '../../utils/cutlist'
@@ -48,6 +48,7 @@ import { written } from '../../utils/written'
 import { showing, whereIs, type Place } from '../../utils/showing'
 import { keywordsFor, completionKeys, completionSource, openCompletion, preselect, type Env } from './Completion'
 import { cmTheme } from './cmtheme'
+import { addShown, copiedGeom, geomText, rowGeom } from '../../utils/geom'
 import { compareValues, normItem, pinIdOf, startsWith, stmtAt } from '../../utils/results'
 import { Sql } from '../shell/Sql'
 import { sqlBidi } from './bidi'
@@ -305,7 +306,7 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
     try {
       await stream('POST', `/sessions/${sid}/exec/stream`, req, (ev, d) => {
         if (ev === 'columns') { items[d.i] = { n: ++resultNo.current, stmt: d.stmt, label: d.label || undefined, columns: d.columns ?? [], cells: [], affected: 0, hasRows: true, durationMs: 0, truncated: false, editable: false }; if (d.i === 0) { setActive(kept); setRsort([]); setSel(null) } show(true) }
-        else if (ev === 'rows') { items[d.i].cells.push(...d.cells); show() }
+        else if (ev === 'rows') { items[d.i].shown = addShown(items[d.i].shown, items[d.i].cells.length, d.shown); items[d.i].cells.push(...d.cells); show() }
         else if (ev === 'done') {
           const it = items[d.i] ?? { n: ++resultNo.current, stmt: d.stmt, columns: [], cells: [], affected: 0, hasRows: false, durationMs: 0, truncated: false, editable: false }
           items[d.i] = { ...it, label: d.label || it.label, error: d.error || undefined, affected: d.affected, message: d.message, noticeId: d.noticeId || undefined, durationMs: d.durationMs, truncated: d.truncated, hasRows: d.hasRows, docs: d.docs ?? undefined, editable: !!d.editable, table: d.table ?? undefined, resultId: d.resultId || undefined, cursor: d.cursor || undefined }
@@ -546,7 +547,7 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
     if (!p.supported || !p.result) return { notes: [p.reason ?? 'Nothing more to load'] } // running the statement again would write
     const add = normItem(p.result), pageSize = x.pageSize ?? x.cells.length, notes = p.notice ? [p.notice] : []
     if (p.replace && !startsWith(add.cells, x.cells)) notes.splice(0, p.notice ? 1 : 0, 'The statement ran again and its rows came in another order, so the whole result was replaced') // in place of the notice, which says the first half
-    return { replace: p.replace, notes, next: p.replace ? { ...add, label: x.label, pinned: x.pinned, db: x.db, schema: x.schema, pageSize } : { ...x, cells: [...x.cells, ...add.cells], docs: x.docs && add.docs ? [...x.docs, ...add.docs] : x.docs, truncated: !!p.more, cursor: add.cursor, pageSize, durationMs: x.durationMs + add.durationMs } }
+    return { replace: p.replace, notes, next: p.replace ? { ...add, label: x.label, pinned: x.pinned, db: x.db, schema: x.schema, pageSize } : { ...x, cells: [...x.cells, ...add.cells], shown: addShown(x.shown && { ...x.shown }, x.cells.length, add.shown), docs: x.docs && add.docs ? [...x.docs, ...add.docs] : x.docs, truncated: !!p.more, cursor: add.cursor, pageSize, durationMs: x.durationMs + add.durationMs } }
   }
   const loadMore = async () => {
     if (!cur?.truncated) return notify('Nothing more to load')
@@ -764,7 +765,7 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
   // header menu sort: the loaded rows are sorted here (NULL first, numbers by value, whatever the column is declared as); keys stay 'r<original index>', so pending changes keep their rows
   const sortedRows = useMemo((): GridRow[] => {
     if (!cur) return []
-    const rows = (cur.cells ?? []).map((cells, i): GridRow => ({ key: 'r' + i, cells, state: P.deletes.has('r' + i) ? 'deleted' : 'clean' }))
+    const rows = (cur.cells ?? []).map((cells, i): GridRow => ({ key: 'r' + i, cells, state: P.deletes.has('r' + i) ? 'deleted' : 'clean', geom: cur.shown?.[i] }))
     if (!rsort.length) return rows
     const idx = rsort.map((x) => ({ i: ids.indexOf(x.Column), desc: x.Desc })).filter((x) => x.i >= 0)
     return rows.sort((a, b) => {
@@ -777,10 +778,8 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
   }, [cur?.cells, cur?.cells?.length, cur?.columns, rsort, P.deletes]) // eslint-disable-line react-hooks/exhaustive-deps
   // the same array from render to render while nothing changed: the grid keeps what it worked out for it (a cursor key
   // re-renders this tab, and a copy of 100,000 rows per key is felt)
-  const gridRows: GridRow[] = useMemo(() => !cur ? [] : !P.inserts.length ? sortedRows : [
-    ...sortedRows,
-    ...P.inserts.map((n): GridRow => ({ key: 'n' + n.id, cells: cur.columns.map(() => ''), state: 'new' })),
-  ], [sortedRows, P.inserts.length ? P.inserts : null, cur?.columns]) // eslint-disable-line react-hooks/exhaustive-deps
+  const spatial = cfg<boolean>(meta, 'table', 'decodeSpatial', true) !== false // geometries show as text
+  const gridRows: GridRow[] = useMemo(() => !cur ? [] : withNew(sortedRows, P.inserts, (n) => ({ key: 'n' + n.id, cells: cur.columns.map(() => ''), state: 'new', geom: cur.shown && n.from ? copiedGeom(cur.columns, n.vals, { cells: cur.cells[rowNo(n.from)] ?? [], geom: cur.shown[rowNo(n.from)] }) : undefined })), [sortedRows, P.inserts.length ? P.inserts : null, cur?.columns]) // eslint-disable-line react-hooks/exhaustive-deps
   const onSortCol = (col: string, additive: boolean) => setRsort((cur0) => {
     const c = cur0.find((x) => x.Column === col), rest = additive ? cur0.filter((x) => x.Column !== col) : []
     return !c ? [...rest, { Column: col, Desc: false }] : c.Desc ? rest : [...rest, { Column: col, Desc: true }]
@@ -788,7 +787,7 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
   const record = () => { hist.current.push({ id: rid, p: pendOf(pendsNow.current, rid) }); undone.current = undone.current.filter((h) => h.id !== rid) } // a new change ends the redo chain
   const change = (f: (p: Pend) => Pend) => { record(); setPends((m) => ({ ...m, [rid]: f(m[rid] ?? emptyPend()) })) }
   const onEditCell = (key: string, col: string, v: Val) => change((p) => setEdit(p, key, col, v))
-  const addRow = () => { if (!canEdit) return; const id = nextId.current++; change((p) => ({ ...p, inserts: [...p.inserts, { id, vals: {} }] })); goTo('n' + id) }
+  const addRow = (under = sel) => { if (!canEdit) return; const id = nextId.current++; change((p) => ({ ...p, inserts: addUnder(p.inserts, [{ id, vals: {} }], under) })); goTo('n' + id) }
   // the row actions cover the shift-selected rows, else the cursor row; each is one undo step
   const selRow = gridRows.find((r) => r.key === sel)
   const picked = selectedRows(gridRows, cursor.range, sel), live = picked.filter((r) => r.state !== 'deleted')
@@ -808,7 +807,7 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
       const w = whole.get(r.key), { like, from } = r.state === 'new' ? P.inserts.find((n) => 'n' + n.id === r.key)! : { like: w?.like ?? cur?.docs?.[rowNo(r.key)], from: r.key }
       return { id: nextId.current++, like, from, vals: r.state === 'new' ? { ...edited[r.key] } : { ...dupVals(curCols, r.cells, edited[r.key], show, like), ...w?.vals } }
     })
-    change((p) => ({ ...p, inserts: [...p.inserts, ...add] })); goTo('n' + add[0].id)
+    change((p) => ({ ...p, inserts: addUnder(p.inserts, add, picked[picked.length - 1].key) })); goTo('n' + add[0].id)
     if (more.size) notify(`Duplicated with ${[...more].join(', ')}, which the result does not show`)
   }
   const delRows = () => {
@@ -817,14 +816,15 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
     change((p) => toggleDelete(p, ...picked.map((r) => r.key))); if (sel?.[0] === 'n') setSel(null)
   }
   const setValue = () => { if (!canEdit || !live.length) return notify('Select a row first'); setToSet({ of: cur?.n, rows: live.map((r) => r.key), col: Math.min(colRef.current, ids.length - 1) }) }
-  const step = (from: Step[], to: Step[], none: string) => { if (blocked()) return; const p = takeStep(from, to, rid, P); if (!p) return notify(none); setPends((m) => ({ ...m, [rid]: p })) }
+  const step = (from: Step[], to: Step[], none: string) => { if (blocked()) return; const p = takeStep(from, to, rid, P); if (!p) return notify(none); const above = rowAbove(gridRows, sel, p); if (above) goTo(above); setPends((m) => ({ ...m, [rid]: p })) }
   const undo = () => step(hist.current, undone.current, 'Nothing to undo')
   const redo = () => step(undone.current, hist.current, 'Nothing to redo')
   const discard = async () => { if (blocked()) return; const q = discardQuestion(pendCount(P)); if (!q || (await confirm(q, undefined, 'Discard'))) dropPend(rid) }
   const makePlan = async (): Promise<Plan | null> => {
     const item = cur!
-    sent.current = { item, p: P }
-    try { return await api<Plan>('POST', `/sessions/${sid}/plan`, planBody(rid, curCols, item.cells, P)) } catch (e) { txLost(e); if (readAgain(e)) { notify(READ_AGAIN); if (!reads.current.has(item.n!)) void refresh(item, 0) } else if (staleOf(e)) void offer(e); else notify(e instanceof Error ? e.message : String(e)); return null }
+    const p = inPlace(P, gridRows)
+    sent.current = { item, p }
+    try { return await api<Plan>('POST', `/sessions/${sid}/plan`, planBody(rid, curCols, item.cells, p)) } catch (e) { txLost(e); if (readAgain(e)) { notify(READ_AGAIN); if (!reads.current.has(item.n!)) void refresh(item, 0) } else if (staleOf(e)) void offer(e); else notify(e instanceof Error ? e.message : String(e)); return null }
   }
   // offer: as in the table tab (DataTab)
   const offer = async (e: unknown) => {
@@ -881,9 +881,10 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
     if (curNow.current?.n === n) {
       const move = rowsMoved(here.columns, here.cells, next.cells, was), same = !was && startsWith(next.cells, here.cells)
       const to = (k: string) => (k[0] === 'n' ? k : move(k) ?? (same ? k : undefined))
-      const at = shownFor.current.row, now = (at && to(at)) ?? null
+      const mine = was?.inserts.find((x) => 'n' + x.id === shownFor.current.row), row = mine ? storedRow(mine, here.columns, next.cells) : -1
+      const at = row < 0 && mine ? mine.under : shownFor.current.row, now = row < 0 ? (at && to(at)) ?? null : 'r' + row // a new row that was sent: where it is now, or the one it stood under
       if (now) shownFor.current.row = now
-      setSel(now)
+      if (mine && now) goTo(now); else setSel(now)
       setCell((c) => c && { ...c, row: to(c.row) ?? '' }) // '': the effect below closes it
       const set = toSetNow.current
       if (set?.of === n) {
@@ -991,12 +992,12 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
             {find && <FindBar value={find} columns={ids} editable={canEdit} onChange={setFind} onStep={stepRes} onReplace={replaceOne} onReplaceAll={replaceAll} onClose={() => setFind(null)} />}
             {chart ? <div className="flex-1 min-h-30 flex flex-col outline-none focus-visible:shadow-[inset_0_0_0_1px_var(--accent)]" data-ctx="results" tabIndex={0} role="group" aria-label="Chart"><ChartView sid={sid} notify={notify} stmt={cur.stmt} columns={cur.columns.map((c) => c.name)} cells={cur.cells} /></div>
               : <div key="rows" /* not the chart's element: it had the focus, which goes to the rows when it is gone */ className="flex-1 min-h-30 min-w-0 flex"><Grid colRef={colRef} ctx="results" onSpace={() => setDetail(!detail)} columns={curCols} rows={gridRows} edited={edited} editable={canEdit} selected={sel} onSelect={setSel} onOpen={openCell} of={cur.resultId} focusCell={focusCell}
-                  sort={rsort} onSort={onSortCol} onHeaderMenu={(col, x, y) => setHmenu({ col, x, y })} onCellMenu={(x, y) => setCmenu({ x, y })} zebra={!!cfg(meta, 'table', 'alternatingRows', false)} spatial={cfg<boolean>(meta, 'table', 'decodeSpatial', true) !== false}
-                  onCursor={(col, r) => setCursor((c) => (c.col === col && JSON.stringify(c.range) === JSON.stringify(r) ? c : { col, range: r }))} onAddRow={canEdit ? addRow : undefined}
+                  sort={rsort} onSort={onSortCol} onHeaderMenu={(col, x, y) => setHmenu({ col, x, y })} onCellMenu={(x, y) => setCmenu({ x, y })} zebra={!!cfg(meta, 'table', 'alternatingRows', false)} spatial={spatial}
+                  onCursor={(col, r) => setCursor((c) => (c.col === col && JSON.stringify(c.range) === JSON.stringify(r) ? c : { col, range: r }))} onAddRow={canEdit ? () => addRow(null) : undefined}
                   empty={<p className="sticky left-0 m-0 py-14 px-8 max-w-[46ch] text-ink-2 text-title leading-normal font-sans">The query returned no rows.</p>}
                   onFind={(d) => (d === 0 || !find ? setFind((f) => f ?? newFind()) : stepRes(d))} />
                 <Boundary name="Row details" dialog onClose={() => setDetail(false)}>
-                {detail && <RowDetail columns={curCols} cells={selRow?.cells ?? []} edited={selRow ? edited[selRow.key] : undefined} row={selRow ? shownFor.current.id : null} onLost={(c) => notify(notKept(c))} rows={live.length} editable={canEdit && !!selRow && selRow.state !== 'deleted'}
+                {detail && <RowDetail columns={curCols} cells={selRow?.cells ?? []} geom={spatial ? rowGeom(selRow, (i) => show(edited[selRow!.key]?.[curCols[i].name], selRow!.cells[i])) : undefined} edited={selRow ? edited[selRow.key] : undefined} row={selRow ? shownFor.current.id : null} onLost={(c) => notify(notKept(c))} rows={live.length} editable={canEdit && !!selRow && selRow.state !== 'deleted'}
                   cursorCol={Math.min(cursor.col, ids.length - 1)} fieldQ={fieldQ} onFieldQ={setFieldQ} best={bestField(curCols, fieldQ, meta.config.sidebar.Matching === 'contains')} pretty={!!meta.config.table.AutoPrettyJSON}
                   onSet={(col, v) => change((p) => live.reduce((q, r) => setEdit(q, r.key, col, v), p))} onOpen={(col) => selRow && openCell({ row: selRow.key, col, readOnly: !canEdit || selRow.state === 'deleted' })} onClose={() => setDetail(false)} />}
                 </Boundary></div>}
@@ -1004,7 +1005,7 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
             {cell && (() => {
               const r = gridRows.find((x) => x.key === cell.row), ci = ids.indexOf(cell.col), name = cur.columns[ci]?.name
               return r && ci >= 0 ? <CellEditor key={cell.id} col={name} readOnly={cell.readOnly || !canEdit} value={show(edited[r.key]?.[name], r.cells[ci])}
-                imagePreview={cfg<boolean>(meta, 'table', 'imagePreview', true) !== false} decodeSpatial={cfg<boolean>(meta, 'table', 'decodeSpatial', true) !== false}
+                imagePreview={cfg<boolean>(meta, 'table', 'imagePreview', true) !== false} geom={spatial ? geomText(r, ci, show(edited[r.key]?.[name], r.cells[ci])) : undefined}
                 onDone={(v, move) => { setCell(null); if (v !== undefined) { if (canEdit) onEditCell(cell.row, name, v); else notify(NO_EDIT) } if (move && canEdit) nextCell(cell, move) }} /> : null
             })()}
             </Boundary>
@@ -1090,7 +1091,7 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
       {/* editing has a row of its own: beside the tabs it pushed Send changes out of the window */}
       {canEdit && !chart && !msgView && <div className="toolbar bg-canvas text-small px-1.5! py-1!" role="toolbar" aria-label="Edit the result" onFocusCapture={noteFocus}>
         <div className="tool-group">
-          <button className={SMALL} onClick={addRow}>Add row</button>
+          <button className={SMALL} onClick={() => addRow()}>Add row</button>
           <button className={SMALL} onClick={duplicate} disabled={!picked.length}>Duplicate {rowsText(picked.length)}</button>
           <button className={SMALL} onClick={delRows} disabled={!picked.length}>{keepRows ? 'Keep' : 'Delete'} {rowsText(picked.length)}</button>
           <button className={SMALL} onClick={setValue} disabled={!live.length}>Set value</button>
