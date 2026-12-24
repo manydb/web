@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs'
 const src = (f) => readFileSync(new URL('../src/' + f, import.meta.url), 'utf8')
 
 test('P2-33: the shift anchor is cleared when the row order changes', () => {
-  assert.match(src('components/grid/Grid.tsx'), /setAnchor\(null\) \}, \[order, columns\.length\]/)
+  assert.match(src('components/grid/Grid.tsx'), /setAnchor\(null\) \}, \[order, columns\.length, of\]/)
 })
 test('P2-35: the structure editor reports clean when it unmounts', () => {
   assert.match(src('components/grid/StructureEditor.tsx'), /useEffect\(\(\) => \(\) => onDirty\?\.\(false\), \[\]\)/)

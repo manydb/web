@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, type Meta, type Column, type DbObject, type ObjRef, type Plan, type SessionInfo } from '../../utils/api'
-import { changeCount, draftOf, dirty, FK_ACTIONS, newDef, oldDef, type Draft, type DraftCol, type DraftFk, type DraftIdx, type TableDef } from '../../utils/tabledef'
+import { carryOver, changeCount, changedMeanwhile, draftOf, dirty, FK_ACTIONS, newDef, oldDef, type Draft, type DraftCol, type DraftFk, type DraftIdx, type TableDef } from '../../utils/tabledef'
 import { Select } from '../shell/Select'
 import { confirm } from '../shell/Dialogs'
 import { discardQuestion } from '../../utils/pending'
@@ -41,6 +41,7 @@ const ADD = 'inline-flex items-center gap-1.5 pl-2'
 const DEFAULTS = ['NULL', "''", '0', 'true', 'false', 'CURRENT_TIMESTAMP', 'now()', 'gen_random_uuid()', 'uuid()']
 const NO_COLUMNS: Column[] = []
 type Sec = 'columns' | 'indexes' | 'fks'
+const listed = (l: string[]) => (l.length > 4 ? `${l.slice(0, 3).join(', ')} and ${l.length - 3} more` : l.join(', '))
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 // Del stands outside the editor: a component made anew on every render is a new button each time, and the press on it (which selects the
@@ -68,17 +69,23 @@ export function StructureEditor({ sid, caps, obj, notify, onPlan, columns: given
   // eslint-disable-next-line react-hooks/exhaustive-deps
   [creating, obj.Name, columns, idxQ.data, fkQ.data, creating && types[0]])
   const [d, setD] = useState<Draft>(base)
-  const seen = useRef<Draft | null>(null)
-  // a new table's draft is set again only until its first edit: the engine's types arrive after it opens, and resetting it later would undo each edit
-  useEffect(() => { if (loaded && seen.current !== base && !(creating && seen.current && dirty(d, seen.current))) { seen.current = base; setD(base) } }, [loaded, base])
+  // on: the table the draft was made on. The table may be read again at any time (a statement in a query tab changed it, another tab did, a
+  // new table's types arrive after it opens): a draft with changes stays, and the user is asked what becomes of it
+  const [on, setOn] = useState<Draft>(base)
+  const edited = dirty(d, on), moved = loaded && !creating && edited && dirty(on, base)
+  useEffect(() => {
+    if (!loaded || on === base) return
+    if (!edited) { setOn(base); setD(base) } else if (!creating && !moved) setOn(base)
+  }, [loaded, base, on, edited, moved]) // eslint-disable-line react-hooks/exhaustive-deps
+  const qc = useQueryClient()
 
-  const changed = creating || dirty(d, base)
+  const changed = creating || edited
   useEffect(() => { onDirty?.(!!changed && !creating) }, [changed]) // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (creating) onDirty?.(!!seen.current && dirty(d, seen.current)) }, [d]) // eslint-disable-line react-hooks/exhaustive-deps -- a new table: edited past its one-column start
+  useEffect(() => { if (creating) onDirty?.(edited) }, [d]) // eslint-disable-line react-hooks/exhaustive-deps -- a new table: edited past its one-column start
   useEffect(() => () => onDirty?.(false), []) // eslint-disable-line react-hooks/exhaustive-deps -- leaving the view drops the draft, so the tab is clean again
   const [err, setErr] = useState(''), [busy, setBusy] = useState(false)
   // Reload: the draft goes now, not when an answer differs from what was read before, which it may never do; what was said was about it
-  useEffect(() => { setErr(''); if (!creating) setD(base) }, [nonce]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setErr(''); if (!creating) { setD(base); setOn(base) } }, [nonce]) // eslint-disable-line react-hooks/exhaustive-deps
   const cur = useRef<{ sec: Sec; i: number }>({ sec: 'columns', i: 0 })
   const focus = (sec: Sec, i: number) => () => { cur.current = { sec, i } }
 
@@ -100,12 +107,18 @@ export function StructureEditor({ sid, caps, obj, notify, onPlan, columns: given
   const addFk = () => { next.current = `[aria-label="Foreign key ${d.fks.length + 1} name"]`; setD((x) => ({ ...x, fks: [...x.fks, { orig: '', name: '', cols: '', refSchema: obj.Schema, refTable: '', refCols: '', onUpdate: 'NO ACTION', onDelete: 'NO ACTION' }] })) }
   const wait = () => notify('The structure is still being read')
   const discard = async () => {
-    if (creating || !dirty(d, base)) return
-    const q = discardQuestion(changeCount(d, base))
-    if (!q || (await confirm(q, undefined, 'Discard'))) { setD(base); setErr('') }
+    if (creating || !edited) return
+    const q = discardQuestion(changeCount(d, on))
+    if (!q || (await confirm(q, undefined, 'Discard'))) { setD(baseNow.current); setOn(baseNow.current); setErr('') }
+  }
+  const baseNow = useRef(base); baseNow.current = base
+  const carry = () => {
+    const { d: next, left, both } = carryOver(d, on, base)
+    setD(next); setOn(base)
+    setErr([left.length && `Not carried over, because it is gone from the table: your change of ${left.join(', ')}.`, both.length && `Changed by you and in the table: ${both.join(', ')}. Your version is in the draft.`].filter(Boolean).join('\n'))
   }
   const ops = {
-    preview: () => { if (!changed) notify('No structure changes'); else if (!busy) preview() },
+    preview: () => { if (!changed) notify('No structure changes'); else if (moved) notify('The table was changed meanwhile: carry your changes over first, or discard them'); else if (!busy) preview() },
     discard,
     add: () => ({ columns: addCol, indexes: addIdx, fks: addFk })[cur.current.sec](),
     del: () => {
@@ -123,13 +136,16 @@ export function StructureEditor({ sid, caps, obj, notify, onPlan, columns: given
   const preview = async () => {
     setErr('')
     let nd: TableDef
-    try { nd = newDef(obj.Schema, d, creating ? undefined : base) } catch (e) { return setErr(msg(e)) }
+    try { nd = newDef(obj.Schema, d, creating ? undefined : on) } catch (e) { return setErr(msg(e)) }
     setBusy(true)
     try {
-      const p = await api<Plan>('POST', `/sessions/${sid}/structure/plan`, { old: creating ? null : oldDef(obj.Schema, base), new: nd })
+      const p = await api<Plan>('POST', `/sessions/${sid}/structure/plan`, { old: creating ? null : oldDef(obj.Schema, on), new: nd })
       if (!p.statements?.length) notify('No structure changes')
-      else onPlan(p, !creating && nd.Name !== base.name ? nd.Name : undefined)
-    } catch (e) { setErr(msg(e)) } finally { setBusy(false) }
+      else onPlan(p, !creating && nd.Name !== on.name ? nd.Name : undefined)
+    } catch (e) {
+      setErr(msg(e))
+      if (!creating) for (const k of [['cols', sid, obj], ['obj', sid]]) qc.invalidateQueries({ queryKey: k }) // it may say that somebody else changed the table
+    } finally { setBusy(false) }
   }
 
   const reorder = !!caps.ReorderColumns && !creating
@@ -170,13 +186,16 @@ export function StructureEditor({ sid, caps, obj, notify, onPlan, columns: given
       <datalist id={`defaults-${sid}`}>{DEFAULTS.map((t) => <option key={t} value={t} />)}</datalist>
       <datalist id={`tables-${sid}`}>{tables.map((t) => <option key={t} value={t} />)}</datalist>
       <div className={`flex flex-none flex-wrap items-center gap-x-2.5 gap-y-1.5 py-2 border-b border-rule ${creating ? '' : 'px-2.5'}`}>
-        <button className="btn-primary" disabled={busy || (!changed)} onClick={preview}>{busy ? 'Planning…' : creating ? 'Preview CREATE' : 'Preview changes'}</button>
+        <button className="btn-primary" disabled={busy || !changed || moved} onClick={preview}>{busy ? 'Planning…' : creating ? 'Preview CREATE' : 'Preview changes'}</button>
         {!creating && <button disabled={!changed} onClick={discard}>Discard</button>}
         <button onClick={() => setCopyAs(true)} title="Copy the column rows in CSV, JSON, Markdown and other formats">Copy as…</button>
         <span className="text-ink-2 min-w-[16ch] flex-1 pl-1.5">{!loaded ? 'Reading the structure…' : creating ? 'Describe the table, then preview the statements.' : changed ? 'Not sent to the database yet.' : 'Edit a cell to start a change.'}</span>
       </div>
       <div className={`flex-1 min-h-0 overflow-auto ${creating ? 'px-1 pt-3 pb-1' : 'px-5 pt-[18px] pb-7'}`}>
-      {err && <div className="text-del whitespace-pre-wrap mb-3" role="alert">{err}</div>}
+      {moved && <div className="mb-3" role="alert">
+        <p className="m-0 mb-2">The table was changed meanwhile: {listed(changedMeanwhile(on, base))}. Your draft is kept, but it was made on the table as it was.</p>
+        <div className="flex flex-wrap gap-1.5"><button className="btn-primary" onClick={carry}>Carry my changes over</button><button onClick={discard}>Discard my changes</button></div></div>}
+      {err && !moved && <div className="text-del whitespace-pre-wrap mb-3" role="alert">{err}</div>}
       {note && <div className="text-del whitespace-pre-wrap wrap-anywhere mb-3" role="alert">{note}</div>}
       {failed && <div className="text-del mb-3" role="alert">The {failed} of this table could not be read, so they are not shown here: {msg(idxQ.error ?? fkQ.error ?? trgQ.error)}</div>}
       <dl className={FACTS}>

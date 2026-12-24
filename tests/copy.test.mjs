@@ -1,12 +1,12 @@
 // Run: node --test tests/copy.test.mjs
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { copiedColumn, formatRows, parseTabs, plainText, readClip, withoutHeader } from '../src/utils/copy.ts'
+import { copiedColumn, formatRows, parseClip, plainText, readClip, withoutHeader } from '../src/utils/copy.ts'
 import { columnText } from '../src/utils/selection.ts'
 
 test('#50: rows copied as plain text are pasted as the same cells', () => {
   const rows = [['1', 'two\nlines', null], ['2', 'a\tb', ''], ['3', '"quoted"', 'he said "x", twice'], ['4', 'crlf\r\nend', 'x'], ['5', '=1+1\nx', '\tindented']]
-  assert.deepEqual(parseTabs(plainText(rows)), rows.map((r) => r.map((v) => v && v.replace(/\r\n/g, '\n'))))
+  assert.deepEqual(parseClip(plainText(rows)), rows)
   assert.equal(plainText([['1', 'Ann, Bo'], ['2', null]]), '1\tAnn, Bo\n2\tNULL') // nothing to quote: as before
 })
 test('#50: one value is copied as it is', () => {
@@ -25,17 +25,17 @@ test('what the app copied pastes back as the same cells', () => {
 test('engine#568: NULL and the word NULL stay apart in the copied text', () => {
   const rows = [['1', null, 'NULL', '']]
   assert.equal(plainText(rows), '1\tNULL\t"NULL"\t')
-  assert.deepEqual(parseTabs(plainText(rows)), rows)
+  assert.deepEqual(parseClip(plainText(rows)), rows)
   const col = [null, 'NULL', 'x']
-  assert.deepEqual(parseTabs(columnText(3, 0, (r) => col[r])), col.map((v) => [v]))
+  assert.deepEqual(parseClip(columnText(3, 0, (r) => col[r])), col.map((v) => [v]))
   assert.equal(columnText(1, 0, () => 'NULL'), 'NULL') // one value is copied as it is
 })
 test('#50: text from elsewhere', () => {
-  assert.deepEqual(parseTabs('a\tb\r\nc\td\r\n\r\n'), [['a', 'b'], ['c', 'd']]) // trailing blank lines are no rows
-  assert.deepEqual(parseTabs('"a\tb'), [['"a', 'b']]) // a quote that never closes is text
-  assert.deepEqual(parseTabs('"a" b\tc'), [['"a" b', 'c']])
-  assert.deepEqual(parseTabs('a\t\n\nb'), [['a', ''], [''], ['b']])
-  assert.deepEqual(parseTabs(''), [])
+  assert.deepEqual(parseClip('a\tb\r\nc\td\r\n\r\n'), [['a', 'b'], ['c', 'd']]) // trailing blank lines are no rows
+  assert.deepEqual(parseClip('"a\tb'), [['"a', 'b']]) // a quote that never closes is text
+  assert.deepEqual(parseClip('"a" b\tc'), [['"a" b', 'c']])
+  assert.deepEqual(parseClip('a\t\n\nb'), [['a', ''], [''], ['b']])
+  assert.deepEqual(parseClip(''), [])
 })
 
 test('#189: the header line of "CSV with Header" is not pasted as a row', () => {
@@ -51,8 +51,18 @@ test('#189: the header line of "CSV with Header" is not pasted as a row', () => 
 test('the terminal copies the same text for the same cells, and a whole column keeps its values apart', () => { // TestCopiedTextKeepsPlaces in internal/ui (engine#751)
   const cells = [['x', 'y', '3'], ['tab\tin', 'line\nbreak', '5'], ['"q" x', 'say "hi"', null], ['=1\n2', '\tt', 'NULL'], ['', 'a\n', '']]
   assert.equal(plainText(cells), 'x\ty\t3\n"tab\tin"\t"line\nbreak"\t5\n"""q"" x"\tsay "hi"\tNULL\n"\'=1\n2"\t"\'\tt"\t"NULL"\n\t"a\n"\t')
-  assert.deepEqual(parseTabs(plainText(cells)), cells)
-  for (const c of [0, 1, 2]) assert.deepEqual(parseTabs(columnText(4, c, (r) => cells[r][c])), cells.slice(0, 4).map((r) => [r[c]]))
+  assert.deepEqual(parseClip(plainText(cells)), cells)
+  for (const c of [0, 1, 2]) assert.deepEqual(parseClip(columnText(4, c, (r) => cells[r][c])), cells.slice(0, 4).map((r) => [r[c]]))
+})
+
+test('engine#926: INSERT Statement keeps text that is in no code page on SQL Server', () => { // TestLiteralKeepsUnicode in internal/db has the same cases
+  const insert = (dialect, v) => formatRows('INSERT Statement', [{ name: 'name' }], [[v]], {}, dialect, 't').replace(/^.* VALUES \((.*)\);$/, '$1')
+  for (const [v, mssql, other] of [
+    ['Ünï 日本語 🙂', "N'Ünï 日本語 🙂'", "'Ünï 日本語 🙂'"], ['日本 €', "N'日本 €'", "'日本 €'"], ["it's é", "N'it''s é'", "'it''s é'"], ["it's", "'it''s'", "'it''s'"], ['', "''", "''"], [null, 'NULL', 'NULL'],
+  ]) {
+    assert.equal(insert('mssql', v), mssql)
+    for (const d of ['postgres', 'mysql', 'oracle', 'sqlite']) assert.equal(insert(d, v), other)
+  }
 })
 
 test('CSV follows null_as and decimal, as the export does (the terminal has the same cases in internal/ui/clipboard_test.go)', () => {
