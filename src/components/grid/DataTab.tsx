@@ -138,7 +138,7 @@ export function DataTab({ sid, info, meta, obj, notify, active, initFilters, aga
   const colsMenu = useRef<{ toggle: () => void }>(null)
 
   // restore what the TUI (or an earlier visit) remembered for this table
-  const cols = useQuery({ queryKey: ['cols', sid, obj], queryFn: () => api<Column[]>('GET', `${base}/object/columns${refQ}`), gcTime: 0 })
+  const cols = useQuery({ queryKey: ['cols', sid, obj], queryFn: ({ signal }) => api<Column[]>('GET', `${base}/object/columns${refQ}`, undefined, signal), gcTime: 0 })
   const saved = useQuery({ queryKey: ['tstate', sid, obj], queryFn: () => api<any>('GET', '/state/table' + stateQ), staleTime: Infinity, gcTime: 0 })
   useEffect(() => {
     if (saved.isSuccess && !ready) {
@@ -246,13 +246,13 @@ export function DataTab({ sid, info, meta, obj, notify, active, initFilters, aga
   const probe = over > 0 && hasActive && !exact
   const baseEst = useQuery({
     queryKey: ['count0', sid, obj, nonce],
-    queryFn: () => api<{ n: number; exact: boolean }>('POST', `${base}/count`, { ref: obj, filters: { Filters: [], Or: false }, estimate: true }),
+    queryFn: ({ signal }) => api<{ n: number; exact: boolean }>('POST', `${base}/count`, { ref: obj, filters: { Filters: [], Or: false }, estimate: true }, signal),
     enabled: ready && cols.isSuccess && probe, gcTime: 0,
   })
   const skipExact = probe && (baseEst.data?.n ?? 0) > over
   const countQ = useQuery({
     queryKey: ['count', sid, obj, filters, nonce, exact, skipExact],
-    queryFn: () => api<{ n: number; exact: boolean }>('POST', `${base}/count`, { ref: obj, filters, estimate: !exact && (!hasActive || skipExact) }),
+    queryFn: ({ signal }) => api<{ n: number; exact: boolean }>('POST', `${base}/count`, { ref: obj, filters, estimate: !exact && (!hasActive || skipExact) }, signal),
     enabled: ready && cols.isSuccess && (!probe || baseEst.isFetched), gcTime: 0,
   })
 
@@ -953,7 +953,7 @@ function ColumnsPanel({ all, hidden, onChange, style }: ColumnsProps & { style: 
 }
 
 function Structure({ sid, refQ, caps, columns, section, obj, total, notify, onPlan, selected, onSelect, onEdit, onSql }: { sid: string; onSql?: (sql: string) => void; refQ: string; caps: SessionInfo['caps']; columns: Column[]; section: string; obj: ObjRef; total?: { n: number; exact: boolean }; notify: (m: string) => void; onPlan: (p: Plan) => void; selected: string; onSelect: (n: string) => void; onEdit: (c: Column) => void }) {
-  const get = (what: string, on: boolean) => useQuery({ queryKey: ['obj', sid, what, refQ], queryFn: () => api<any[]>('GET', `/sessions/${sid}/object/${what}${refQ}`), enabled: on, gcTime: 0 })
+  const get = (what: string, on: boolean) => useQuery({ queryKey: ['obj', sid, what, refQ], queryFn: ({ signal }) => api<any[]>('GET', `/sessions/${sid}/object/${what}${refQ}`, undefined, signal), enabled: on, gcTime: 0 })
   const idx = get('indexes', caps.Indexes), trg = get('triggers', caps.Triggers)
   // engines with ReorderColumns (MySQL, ClickHouse) can move a column: drag its row or use the arrows; the ALTER is previewed first
   const reorder = !!caps.ReorderColumns && obj.Kind === 'table'
@@ -987,6 +987,6 @@ function Structure({ sid, refQ, caps, columns, section, obj, total, notify, onPl
 }
 
 function Ddl({ sid, refQ, nonce }: { sid: string; refQ: string; nonce: number }) {
-  const q = useQuery({ queryKey: ['ddl', sid, refQ, nonce], queryFn: () => api<{ text: string }>('GET', `/sessions/${sid}/object/ddl${refQ}`), gcTime: 0 })
+  const q = useQuery({ queryKey: ['ddl', sid, refQ, nonce], queryFn: ({ signal }) => api<{ text: string }>('GET', `/sessions/${sid}/object/ddl${refQ}`, undefined, signal), gcTime: 0 })
   return <pre className={`flex-1 overflow-auto m-0 px-5 py-[18px] text-small leading-[1.6] whitespace-pre-wrap ${q.error ? 'text-del' : ''}`} data-ctx="structure">{q.error ? q.error.message : q.data ? <Sql sid={sid} text={q.data.text} /> : 'Loading…'}</pre>
 }
