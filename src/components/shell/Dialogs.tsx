@@ -172,7 +172,7 @@ export function PlanDialog({ sid, plan, onClose, before, onApplied, onFailed }: 
   const send = async () => {
     setErr('')
     if (before && !(await before())) return
-    try { await apply(plan.planId, password) } catch (e) { setErr(saveFailed(e)); onFailed?.(e); return }
+    try { await apply(plan.planId, password) } catch (e) { setErr(saveFailed(e, plan.statements)); onFailed?.(e); return }
     sent()
     onApplied()
   }

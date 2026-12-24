@@ -44,12 +44,12 @@ export function structureNote(e: unknown): string {
 }
 
 // reasonFirst turns "statement 2 (UPDATE …): the reason" around: a toast shows one line of it, and that line was all statement and no reason.
+// MongoDB says "statement 2 of 4 (…)" and only the statement when it is alone, as DynamoDB does; Redis puts "apply: " before it.
 function reasonFirst(msg: string, sent: { display: string }[]): string {
-  for (const [i, s] of sent.entries()) {
-    const head = `statement ${i + 1} (${s.display}): `
-    if (msg.startsWith(head)) return `${msg.slice(head.length)}\n\nStatement ${i + 1}: ${s.display}`
-  }
-  return msg
+  const m = /^(?:apply: )?statement (\d+)(?: of \d+)? \(/.exec(msg)
+  const i = m ? +m[1] - 1 : sent.findIndex((s) => msg.startsWith(s.display + ': '))
+  const head = (m?.[0] ?? '') + sent[i]?.display + (m ? '): ' : ': ')
+  return sent[i] && msg.startsWith(head) ? `${msg.slice(head.length)}\n\nStatement ${i + 1}: ${sent[i].display}` : msg
 }
 
 // manyLines: Chromium needs seconds to focus a text box with tens of thousands of lines (18 s for 65,000), so such a text gets LongText.
