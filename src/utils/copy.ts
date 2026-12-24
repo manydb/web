@@ -13,11 +13,14 @@ const isNumber = (s: string) => /^[+-]?((\d+\.?\d*|\.\d+)(e[+-]?\d+)?|inf(inity)
 export const clipCell = (v: string | null) => (v === null ? 'NULL' : FORMULA.test(v) && !isNumber(v) ? "'" + v : v)
 export const unclipCell = (s: string) => (s[0] === "'" && FORMULA.test(s) ? s.slice(1) : s)
 
-// the same rule as export.CSVField: quote_mode "always" quotes every non-empty field, otherwise only fields that need it
-const csvLine = (cells: (string | null)[], c: Meta['config']['csv']) => {
+// A row as the CSV export writes it: NULL is null_as, a number of a column with decimals gets the decimal separator (export.CSVDecimal). types is
+// missing for the line of names. The same rule as export.CSVField: quote_mode "always" quotes every non-empty field, otherwise only fields that need it
+const DECIMALS = /numeric|decimal|number|money|float|double|real/i
+const csvLine = (cells: (string | null)[], c: Meta['config']['csv'], types?: string[]) => {
   const q = c.Quote || '"', d = c.Delimiter || ','
-  return cells.map((v) => {
-    const t = v === null ? '' : clipCell(v)
+  if (cells.length === 1 && !(cells[0] ?? c.NullAs)) return q + q // an empty line is no row when it is read again
+  return cells.map((v, i) => {
+    const t = v === null ? c.NullAs ?? '' : c.Decimal && DECIMALS.test(types?.[i] ?? '') && isNumber(v) ? v.replace('.', c.Decimal) : clipCell(v)
     return (c.QuoteMode === 'always' && t !== '') || t.includes(d) || t.includes(q) || /[\r\n]/.test(t) ? q + t.split(q).join(q + q) + q : t
   }).join(d)
 }
@@ -64,15 +67,15 @@ export function parseTabs(text: string): Cells {
 
 export function formatRows(fmt: CopyFormat, cols: ResultCol[], rows: Cells, csv: Meta['config']['csv'], dialect: string, table = 'table_name'): string {
   const names = cols.map((c) => c.name)
-  const nl = csv.LineBreak || '\n'
+  const nl = csv.LineBreak || '\n', types = cols.map((x) => x.type ?? '')
   switch (fmt) {
     case 'Plain': return plainText(rows)
     // written by hand: an object would move integer-like column names ("2024") to the front
     case 'JSON': return rows.length ? `[\n${rows.map((r) => `  {\n${names.map((n, i) => `    ${JSON.stringify(n)}: ${JSON.stringify(r[i] ?? null)}`).join(',\n')}\n  }`).join(',\n')}\n]` : '[]'
     case 'HTML': return `<table>\n<tr>${names.map((n) => `<th>${esc(n)}</th>`).join('')}</tr>\n${rows.map((r) => `<tr>${r.map((v) => `<td>${v === null ? '' : esc(v)}</td>`).join('')}</tr>`).join('\n')}\n</table>`
     case 'Markdown Table': return [`| ${names.map(md).join(' | ')} |`, `| ${names.map(() => '---').join(' | ')} |`, ...rows.map((r) => `| ${r.map(md).join(' | ')} |`)].join('\n')
-    case 'CSV': return keepCopy(rows.map((r) => csvLine(r, csv)).join(nl), rows)
-    case 'CSV with Header': return keepCopy([csvLine(names, csv), ...rows.map((r) => csvLine(r, csv))].join(nl), [names, ...rows])
+    case 'CSV': return keepCopy(rows.map((r) => csvLine(r, csv, types)).join(nl), rows)
+    case 'CSV with Header': return keepCopy([csvLine(names, csv), ...rows.map((r) => csvLine(r, csv, types))].join(nl), [names, ...rows])
     case 'INSERT Statement': {
       const q = (id: string) => (dialect === 'mssql' ? '[' + id.replace(/]/g, ']]') + ']'
         : dialect === 'bigquery' ? '`' + id.replace(/\\/g, '\\\\').replace(/`/g, '\\`') + '`'
