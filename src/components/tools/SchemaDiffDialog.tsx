@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { api, type Plan, type SessionInfo } from '../../utils/api'
+import { useLeaving } from '../../hooks/useLeaving'
 import { FIELD, INTRO, LABEL } from './form'
 import { Dialog } from '../shell/Dialogs'
 import { Select } from '../shell/Select'
@@ -21,15 +22,16 @@ export function SchemaDiffDialog({ sid, info, onPlan, onClose, notify }: { sid: 
   const here = '', body = { From: hasSchemas ? from : '', To: to, With: conn }
   // another connection's schemas are not listed here: its field is typed, and empty means its current schema
   const ready = hasSchemas ? !!from && (conn !== here || (!!to && from !== to)) : conn !== here
+  const leaving = useLeaving()
   const run = async (what: 'plan' | 'files') => {
     setBusy(what); setErr(''); setSame('')
     try {
       if (what === 'plan') {
-        const p = await api<Plan>('POST', `/sessions/${sid}/tools/schema-diff`, body)
+        const p = await api<Plan>('POST', `/sessions/${sid}/tools/schema-diff`, body, leaving())
         if (p.statements.length) { onClose(); onPlan({ ...p, schema: body.From || undefined }); return }
         setSame('No differences: the two schemas have the same structure.')
       } else {
-        const m = await api<Migration & { empty?: boolean }>('POST', `/sessions/${sid}/tools/migration`, { ...body, Drops: drops })
+        const m = await api<Migration & { empty?: boolean }>('POST', `/sessions/${sid}/tools/migration`, { ...body, Drops: drops }, leaving())
         if (!m.empty) setMig(m)
         else setSame(m.kept.length ? `Nothing to migrate: only ${m.kept.join(', ')} would go, and dropping tables is off.` : 'No differences: the two schemas have the same structure.')
       }

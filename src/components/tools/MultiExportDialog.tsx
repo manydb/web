@@ -1,7 +1,7 @@
 // Export with a table checklist across several schemas, each table to its own file (one download per table: a browser cannot write into a folder).
 import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { api, download, exportFormats, qs, saveBlob, sqlStructure, watchJob, type DbObject, type Meta, type SessionInfo } from '../../utils/api'
+import { api, startJob, download, exportFormats, qs, saveBlob, sqlStructure, watchJob, type DbObject, type Meta, type SessionInfo } from '../../utils/api'
 import { CHECK, FIELD, HINT, LABEL, PICKS } from './form'
 import { Dialog } from '../shell/Dialogs'
 import { Select } from '../shell/Select'
@@ -55,12 +55,12 @@ export function MultiExportDialog({ sid, info, initial, onClose, notify }: { sid
     try {
       for (const ref of list) {
         setState(`${++n}/${list.length}: ${ref.Name}`)
-        const { job } = await api<{ job: string }>('POST', `/sessions/${sid}/export`, { mode: 'table', ref: { ...ref, Kind: 'table' }, format, gzip: gzip && !BINARY.has(format), structure: structure && format === 'sql', invisible, job: true, header: format === 'csv' ? header : undefined, filename: pattern.trim() || undefined, fileName: pattern.trim() ? pattern.trim() : several ? `${ref.Schema}.${ref.Name}.${format}${gzip ? '.gz' : ''}` : undefined })
+        const { job } = await startJob(sid, 'export', { mode: 'table', ref: { ...ref, Kind: 'table' }, format, gzip: gzip && !BINARY.has(format), structure: structure && format === 'sql', invisible, job: true, header: format === 'csv' ? header : undefined, filename: pattern.trim() || undefined, fileName: pattern.trim() ? pattern.trim() : several ? `${ref.Schema}.${ref.Name}.${format}${gzip ? '.gz' : ''}` : undefined }, ac.signal)
         running.current = job
         const j = await watchJob(sid, job, () => {}, ac.signal)
         running.current = ''
         if (j.error) throw new Error(`${ref.Name}: ${j.error}`)
-        const f = await download(`/sessions/${sid}/jobs/${job}/file`)
+        const f = await download(`/sessions/${sid}/jobs/${job}/file`, undefined, ac.signal)
         saveBlob(f.blob, f.name)
       }
       notify(`Exported ${list.length} table${list.length === 1 ? '' : 's'}, one file each`); onClose()

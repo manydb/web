@@ -21,7 +21,7 @@ const PG_LIMITS = [['CONNECTION_LIMIT', 'Connection limit']] as const // -1 = no
 const MY_LIMITS = [['MAX_QUERIES_PER_HOUR', 'Queries per hour'], ['MAX_UPDATES_PER_HOUR', 'Updates per hour'], ['MAX_CONNECTIONS_PER_HOUR', 'Connections per hour'], ['MAX_USER_CONNECTIONS', 'Simultaneous connections']] as const
 
 export function UsersDialog({ sid, info, onPlan, onClose }: { sid: string; info: SessionInfo; onPlan: (p: Plan) => void; onClose: () => void }) {
-  const q = useQuery({ queryKey: ['users', sid], queryFn: () => api<{ supported: boolean; users: DbUser[] }>('GET', `/sessions/${sid}/users`), gcTime: 0 })
+  const q = useQuery({ queryKey: ['users', sid], queryFn: ({ signal }) => api<{ supported: boolean; users: DbUser[] }>('GET', `/sessions/${sid}/users`, undefined, signal), gcTime: 0 })
   const [form, setForm] = useState<Form | null>(null)
   const [name, setName] = useState('')
   const [host, setHost] = useState('%')

@@ -142,8 +142,8 @@ export async function stream(method: string, path: string, body: unknown, onEven
 function decodeName(n: string) { try { return decodeURIComponent(n) } catch { return n } }
 
 // download posts a request (a GET when there is no body) whose answer is a file and returns it with the name the server chose.
-export async function download(path: string, body?: unknown): Promise<{ blob: Blob; name: string }> {
-  const res = await reach(path, { method: body === undefined ? 'GET' : 'POST', headers: { Authorization: 'Bearer ' + token(), 'Content-Type': 'application/json', ...placeHeaders(path) }, body: body === undefined ? undefined : JSON.stringify(body) })
+export async function download(path: string, body?: unknown, signal?: AbortSignal): Promise<{ blob: Blob; name: string }> {
+  const res = await reach(path, { signal, method: body === undefined ? 'GET' : 'POST', headers: { Authorization: 'Bearer ' + token(), 'Content-Type': 'application/json', ...placeHeaders(path) }, body: body === undefined ? undefined : JSON.stringify(body) })
   if (!res.ok) {
     let msg = res.statusText
     try { const b = await res.json(); msg = b.error ?? msg; signedOut(path, res.status, b) } catch { /* not JSON */ }
@@ -264,6 +264,14 @@ export type Meta = {
 // one row of the jobs centre (GET /sessions/{sid}/jobs)
 export type JobRow = { id: string; kind: string; title: string; done: boolean; err: string; progress: number; file: string; created: string; lines: string[] }
 export type Job = { done: boolean; error: string; rows: number; batches: number; total: number; checked: number; file?: string; hits: { ref: ObjRef; count: number; filters: FilterSet; error?: string }[]; lines: string[] }
+// startJob starts a background job. One whose dialog closed before the answer is stopped at once: nobody else knows its id.
+export async function startJob<R extends { job: string }>(sid: string, path: string, body: unknown, signal: AbortSignal): Promise<R> {
+  const r = await api<R>('POST', `/sessions/${sid}/${path}`, body)
+  if (signal.aborted) api('DELETE', `/sessions/${sid}/jobs/${r.job}`).catch(() => {})
+  signal.throwIfAborted()
+  return r
+}
+
 // watchJob follows a background job over its event stream (progress, line, done) and calls onSnap with the whole state after each event;
 // when the stream breaks it polls the job instead, so a proxy that buffers event streams only costs the live updates.
 export async function watchJob(sid: string, id: string, onSnap: (j: Job) => void, signal?: AbortSignal): Promise<Job> {
