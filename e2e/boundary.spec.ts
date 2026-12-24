@@ -107,7 +107,7 @@ test('a metrics board keeps the focus when its errors are closed and when its co
     return (await fetch('/api/boards/' + name, { method, headers, body: body && JSON.stringify(body) })).status
   }, [method, name, body] as [string, string, object | undefined])
   expect(await boards('PUT', 'Broken', { Name: 'Broken', RefreshSecs: 0, Vars: [], Panels: [{ Title: 'Gone', Kind: 'number', Query: 'SELECT count(*) FROM not_there' }] })).toBe(200)
-  expect(await boards('PUT', 'Elsewhere', { Name: 'Elsewhere', Connection: 'masked', RefreshSecs: 0, Vars: [], Panels: [{ Title: 'People', Kind: 'number', Query: 'SELECT count(*) FROM customers' }] })).toBe(200)
+  expect(await boards('PUT', 'Elsewhere', { Name: 'Elsewhere', Connection: 'masked', RefreshSecs: 0, Vars: [], Panels: [{ Title: 'Sum', Kind: 'number', Query: 'SELECT 40 + 2' }] })).toBe(200) // no table: other specs add rows to theirs
   try {
     await page.getByRole('button', { name: 'Open anything', exact: true }).first().click()
     await page.keyboard.insertText('Metrics')
@@ -125,7 +125,7 @@ test('a metrics board keeps the focus when its errors are closed and when its co
     await board('Elsewhere')
     await page.getByRole('button', { name: 'Connect to masked' }).focus()
     await page.keyboard.press('Enter')
-    await expect(page.locator('section').filter({ hasText: 'People' })).toContainText('4')
+    await expect(page.locator('section').filter({ hasText: 'Sum' })).toContainText('42')
     await expect(page.getByRole('button', { name: 'Refresh', exact: true })).toBeFocused()
   } finally { await boards('DELETE', 'Broken'); await boards('DELETE', 'Elsewhere') }
 })
