@@ -27,7 +27,7 @@ import { ImportDialog } from '../tools/ImportDialog'
 import { PageDialog } from './PageDialog'
 import { pageBefore } from '../../utils/paging'
 import { SetValueDialog } from './SetValueDialog'
-import { DROP_ROW_EDITS, addUnder, discardQuestion, droppedEdits, dupVals, elements, emptyPend, goneColumns, inPlace, insertsBody, leftOver, lostSources, moveSources, newerValues, pendCount, rowAbove, rowsAway, rowsText, sameElement, savedPart, selectedRows, storedRow, takeStep, toggleMarks, wholeRows, withNew, withoutColumns, type Insert, type Pend, type Step } from '../../utils/pending'
+import { DROP_ROW_EDITS, addUnder, besideCell, discardQuestion, droppedEdits, dupVals, elements, emptyPend, goneColumns, inPlace, insertsBody, leftOver, lostSources, computedNote, newerValues, moveSources, pendCount, rowAbove, rowsAway, rowsText, sameElement, savedPart, selectedRows, storedRow, takeStep, toggleMarks, wholeRows, withNew, withoutColumns, type Insert, type Pend, type Step } from '../../utils/pending'
 import { SortDialog } from './SortDialog'
 import { TabMenu } from '../shell/TabMenu'
 import { Tree } from './Tree'
@@ -393,7 +393,8 @@ export function DataTab({ sid, info: session, meta, obj, notify, active, initFil
   const opening = useRef(0) // a value that arrives after another cell was opened is not shown
   const openAt = async (t: CellTarget) => {
     const n = ++opening.current, r = rows.find((x) => x.key === t.row), ci = res?.columns.findIndex((c) => c.name === t.col) ?? -1
-    const at = { ...t, waiting: stale && !t.readOnly }
+    const readOnly = t.readOnly || !!res?.columns[ci]?.computed
+    const at = { ...t, readOnly, waiting: stale && !readOnly }
     if (!r || !isCut(r.cells[ci]) || editedAll[t.row]?.[t.col] !== undefined) return setCell(at)
     const get = await wholes([r], [ci])
     if (n === opening.current) setCell(get ? { ...at, whole: get(r, ci) } : null)
@@ -450,6 +451,7 @@ export function DataTab({ sid, info: session, meta, obj, notify, active, initFil
 
   const onEdit = (key: string, col: string, v: Val) => {
     if (key[0] !== 'n' && !keyedNow.current.byKey.has(key)) return notify('Not changed: that row is not on the page any more') // it was read again meanwhile
+    const made = computedNote(res?.columns.find((c) => c.name === col)); if (made) return notify(made)
     if (typeof v === 'string' && isCut(v)) return notify('This is only the start of a large value: open it, or copy it again') // the server refuses it too
     record()
     if (key[0] === 'n') setInserts((l) => l.map((n) => ('n' + n.id === key ? { ...n, vals: { ...n.vals, [col]: v } } : n)))
@@ -662,8 +664,7 @@ export function DataTab({ sid, info: session, meta, obj, notify, active, initFil
     if (!res) return
     const ri = rows.findIndex((r) => r.key === from.row), ci = res.columns.findIndex((c) => c.name === from.col)
     if (ri < 0 || ci < 0) return
-    let r = ri, c = ci + move
-    if (c >= res.columns.length) { c = 0; r++ } else if (c < 0) { c = res.columns.length - 1; r-- }
+    const { r, c } = besideCell(res.columns, ri, ci, move)
     const row = rows[r]
     if (!row) return
     goTo(row.key, c)
@@ -677,7 +678,7 @@ export function DataTab({ sid, info: session, meta, obj, notify, active, initFil
     if (!res?.editable) return notify(readOnlyWhy)
     const lines = withoutHeader(await clipRows(res.columns.length > 1 ? meta.config.csv : undefined), res.columns.map((c) => c.name)); if (!lines.length) return
     record()
-    const made = lines.map((cells) => { const id = nextId.current++; return { id, vals: Object.fromEntries(cells.slice(0, res.columns.length).map((v, i) => [res.columns[i].name, asVal(v)])) } })
+    const made = lines.map((cells) => { const id = nextId.current++; return { id, vals: Object.fromEntries(cells.slice(0, res.columns.length).flatMap((v, i) => (res.columns[i].computed ? [] : [[res.columns[i].name, asVal(v)]]))) } })
     setInserts((l) => addUnder(l, made, selected)); goTo('n' + made[0].id)
     notify(`Pasted ${made.length} row${made.length === 1 ? '' : 's'}`)
   }
@@ -685,7 +686,7 @@ export function DataTab({ sid, info: session, meta, obj, notify, active, initFil
     if (!res?.editable || !selRow) return notify(res?.editable ? 'Select a cell first' : readOnlyWhy)
     const lines = await clipRows(); if (!lines.length) return
     const at = range ? range.r0 : rows.findIndex((r) => r.key === selRow.key), c0 = range ? range.c0 : cc()
-    lines.forEach((cells, dy) => { const r = rows[at + dy]; if (r && r.state !== 'deleted') cells.forEach((v, dx) => { const c = res.columns[c0 + dx]; if (c) onEdit(r.key, c.name, asVal(v)) }) })
+    lines.forEach((cells, dy) => { const r = rows[at + dy]; if (r && r.state !== 'deleted') cells.forEach((v, dx) => { const c = res.columns[c0 + dx]; if (c && (!c.computed || lines.length + cells.length === 2)) onEdit(r.key, c.name, asVal(v)) }) }) // a generated column is passed over; for one cell onEdit says why
   }
   async function quickFilter() {
     if (!selRow || !res) return notify('Select a cell first')
@@ -713,7 +714,7 @@ export function DataTab({ sid, info: session, meta, obj, notify, active, initFil
     goTo(rows[hit.r].key, hit.c)
   }
   const replaceCell = (r: GridRow, ci: number, f: FindState) => {
-    if (r.state === 'deleted' || !res) return false
+    if (r.state === 'deleted' || !res || res.columns[ci].computed) return false
     const v = cellValue(r, ci)
     if (isCut(v)) return false
     const out = v === null ? null : replaceIn(v, f, f.replace)
@@ -749,7 +750,7 @@ export function DataTab({ sid, info: session, meta, obj, notify, active, initFil
     // the keys act on the view that shows, like the terminal's: a structure draft is always previewed first, so commit opens the same dialog
     commit: () => (view === 'structure' ? previewStructure() : commit()), preview: () => (view === 'structure' ? previewStructure() : previewSql()), discard: () => (view === 'structure' ? structCtl.current?.discard() : discard()),
     undo: () => (view === 'structure' ? notify(NO_UNDO) : step(hist.current, undone.current, 'Nothing to undo')), redo: () => (view === 'structure' ? notify(NO_UNDO) : step(undone.current, hist.current, 'Nothing to redo')),
-    set_value: () => { if (view === 'structure') return structCtl.current?.toggle(); if (!res?.editable || !selRows.length) return notify(res?.editable ? 'Select a row first' : 'This result is not editable'); setToSet(selRows.map((r) => r.key)) },
+    set_value: () => { if (view === 'structure') return structCtl.current?.toggle(); if (!res?.editable || !selRows.length) return notify(res?.editable ? 'Select a row first' : 'This result is not editable'); const made = selected && computedNote(res.columns[cc()]); if (made) return notify(made); setToSet(selRows.map((r) => r.key)) },
     paste_rows: pasteRows, paste_cells: pasteCells, quick_filter: quickFilter, follow_fk: followFk,
     page_settings: () => setDlg('page'), sort_columns: () => setDlg('sort'),
     hide_column: () => { const c = res?.columns[cc()]?.name ?? ''; if (c) colAct('hide_column', c) },
@@ -927,7 +928,7 @@ export function DataTab({ sid, info: session, meta, obj, notify, active, initFil
       {cell && res && (() => {
         const r = rows.find((x) => x.key === cell.row); const ci = res.columns.findIndex((c) => c.name === cell.col)
         const value = r && ci >= 0 ? show(editedAll[r.key]?.[cell.col], cell.whole ?? r.cells[ci]) : null
-        return r && ci >= 0 ? <CellEditor key={`${cell.row}:${cell.col}:${!!cell.waiting}`} col={cell.col} readOnly={cell.readOnly || cell.waiting || isCut(value)} note={cell.waiting ? 'The rows are being read again. The cell can be edited when they are there.' : undefined} value={value}
+        return r && ci >= 0 ? <CellEditor key={`${cell.row}:${cell.col}:${!!cell.waiting}`} col={cell.col} readOnly={cell.readOnly || cell.waiting || isCut(value)} note={cell.waiting ? 'The rows are being read again. The cell can be edited when they are there.' : res.editable ? computedNote(res.columns[ci]) : undefined} value={value}
           imagePreview={cfg<boolean>(meta, 'table', 'imagePreview', true) !== false} geom={spatial ? geomText(r, ci, value) : undefined}
           onDone={(v, move) => { opening.current++; setCell(null); if (v !== undefined) onEdit(cell.row, cell.col, v); if (move) nextCell(cell, move) }} /> : null
       })()}
@@ -950,7 +951,7 @@ export function DataTab({ sid, info: session, meta, obj, notify, active, initFil
       {cmenu && <ItemMenu x={cmenu.x} y={cmenu.y} label="Cell menu" onClose={() => setCmenu(null)} items={menuItems(listOf(meta.menus, 'grid'), { editable: !!res?.editable && !stale, caps: info.caps })} onPick={(it) => { const f = keyActions[it.action]; if (f) f(); else notify(`${it.label}: not available here`) }} />}
       {toSet && res && <SetValueDialog sid={sid} schema={obj.Schema} dialect={info.caps.Dialect} onClose={() => setToSet(null)}
         // the cursor's column when a row has the cursor; for rows that were only marked, the first column that is not the key
-        col={(selected ? res.columns[cc()] : res.columns.find((c) => !c.pk) ?? res.columns[0]).name} columns={res.columns.map((c) => c.name)} rows={toSet.length}
+        col={(selected ? res.columns[cc()] : res.columns.find((c) => !c.pk && !c.computed) ?? res.columns[0]).name} columns={res.columns.filter((c) => !c.computed).map((c) => c.name)} rows={toSet.length}
         onPick={(v, c) => pickNow.current(v, c)} />}
       {dlg === 'bulk' && res && <BulkUpdateDialog sid={sid} obj={obj} filters={filters} columns={colNames} first={res.columns.find((c) => !c.pk)?.name} onPlan={toolPlan} onClose={() => setDlg('')} />}
       {dlg === 'sort' && <SortDialog columns={colNames} sort={sort} onClose={() => setDlg('')} onApply={(v) => { setDlg(''); change<Sort[]>(setSortChosen)(v) }} />}
