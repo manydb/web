@@ -255,7 +255,7 @@ export type Meta = {
   themes?: string[]; version?: string; passwordCmdPresets?: { name: string; command: string; note: string }[]
   keymap: import('./keys').Keymap
   fileBased?: string[]; defaultPorts?: Record<string, number>; queriesDir?: string; tags?: { name: string; color: string }[]
-  mcp?: { enabled: boolean; listen: string; tls: boolean }; export?: { filename: string }; ai?: { provider: string; model: string; providers?: string[] }; csvWarning?: string
+  mcp?: { enabled: boolean; listen: string; tls: boolean }; export?: { filename: string; header?: boolean }; ai?: { provider: string; model: string; providers?: string[] }; csvWarning?: string
   login?: boolean; secure?: boolean
   pluginConflicts?: string[]
   configWarnings?: string[] // numbers of config.toml that were out of range, and what is used instead
