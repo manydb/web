@@ -18,7 +18,7 @@ import { useVim } from './useVim'
 import { CopyAsDialog } from './CopyAsDialog'
 import { ExportDialog } from '../tools/ExportDialog'
 import { PARAM_FORMATS, VariablesDialog, type ParamTypes, type Params } from './VariablesDialog'
-import { Dialog, GateFields, On, PlanDialog, ask, confirm } from '../shell/Dialogs'
+import { Dialog, GateFields, On, PlanDialog, ask, choose, confirm } from '../shell/Dialogs'
 import { WAITING, useSend } from '../../hooks/useSend'
 import { Icon } from '../shell/Icon'
 import { Boundary } from '../shell/Boundary'
@@ -34,12 +34,12 @@ import { runScope } from '../../utils/runscope'
 import { cellsAs, columnText, columnIds, rectOf, rectSize } from '../../utils/selection'
 import { listOf, menuItems } from '../../utils/contextmenu'
 import { cfg } from '../../utils/config'
-import { downHint, mayHaveSaved, READ_AGAIN, readAgain, savedOf, saveFailed } from '../../utils/failure'
+import { downHint, mayHaveSaved, READ_AGAIN, readAgain, savedOf, saveFailed, staleOf } from '../../utils/failure'
 import { foldedIndexes, loadHashes, saveHashes, stmtHash } from '../../utils/folds'
 import { sensitive } from '../../utils/workspaces'
 import { ItemMenu } from '../grid/ItemMenu'
 import { cellMatches, findNext as findCell, replaceIn } from '../../utils/gridfind'
-import { deleteOrder, discardQuestion, dupVals, editedMap, emptyPend, leftOver, lostSources, onNewRows, rowsMoved, pendCount, pendOf, planBody, rowNo, rowsAway, savedPart, setEdit, toggleDelete, takeStep, selectedRows, rowsText, type Step, type Pend } from '../../utils/pending'
+import { deleteOrder, discardQuestion, dupVals, editedMap, emptyPend, leftOver, lostSources, newerValues, onNewRows, rowsMoved, pendCount, pendOf, planBody, rowNo, rowsAway, savedPart, setEdit, toggleDelete, takeStep, selectedRows, rowsText, type Step, type Pend } from '../../utils/pending'
 import { CellEditor, type CellTarget } from '../grid/CellEditor'
 import { ExplainDialog } from './ExplainDialog'
 import { atLimit } from '../../utils/cutlist'
@@ -824,8 +824,19 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
   const makePlan = async (): Promise<Plan | null> => {
     const item = cur!
     sent.current = { item, p: P }
-    try { return await api<Plan>('POST', `/sessions/${sid}/plan`, planBody(rid, curCols, item.cells, P)) } catch (e) { txLost(e); if (readAgain(e)) { notify(READ_AGAIN); if (!reads.current.has(item.n!)) void refresh(item, 0) } else notify(e instanceof Error ? e.message : String(e)); return null }
+    try { return await api<Plan>('POST', `/sessions/${sid}/plan`, planBody(rid, curCols, item.cells, P)) } catch (e) { txLost(e); if (readAgain(e)) { notify(READ_AGAIN); if (!reads.current.has(item.n!)) void refresh(item, 0) } else if (staleOf(e)) void offer(e); else notify(e instanceof Error ? e.message : String(e)); return null }
   }
+  // offer: as in the table tab (DataTab)
+  const offer = async (e: unknown) => {
+    const st = staleOf(e)!, { item, p: all } = sent.current, id = item?.resultId ?? '', part = savedPart(all, [st.change - 1], deleteOrder(all))
+    const mine = Object.keys(part.edits).length ? 'change' : part.deletes.size ? 'delete' : ''
+    const does = await choose('Nothing was saved', `${st.message}.\n\nReload the rows to compare: your changes stay marked on top of the new values.`, 'Reload, keep my changes', mine && `Drop my ${mine} of this row`)
+    if (!does || !item) return
+    if (does === 'alt') { const { p } = leftOver(part, pendsNow.current[id] ?? emptyPend()); setPends((m) => ({ ...m, [id]: p })) }
+    compare.current = item.n
+    void refresh(item, 0)
+  }
+  const compare = useRef<number | undefined>(undefined) // the result that is read again for offer: takeRows says what is new in it
   // after a commit the statement runs again for the fresh rows (and a fresh resultId); the other result tabs stay
   // reads: the ones on their way, by result. One that is asked for again, or whose result a new run has replaced, is called off: its answer is not wanted any more
   const reads = useRef(new Map<number, AbortController>())
@@ -862,6 +873,10 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
       if (next.resultId) setPends((m) => ({ ...m, [next.resultId!]: p }))
       if (lost || !next.resultId) said.push('Changes to rows that moved or are gone were dropped')
       if (uncopied) said.push(lostSources(uncopied))
+      if (compare.current === n) {
+        const from = rowsMoved(here.columns, here.cells, next.cells), old = new Map(here.cells.map((c, i) => [from('r' + i), c]))
+        said.push(newerValues(p, here.columns, (k) => old.get(k), (k) => next.cells[rowNo(k)]) || 'Reloaded. Your changes are still to be sent')
+      }
     }
     if (curNow.current?.n === n) {
       const move = rowsMoved(here.columns, here.cells, next.cells, was), same = !was && startsWith(next.cells, here.cells)
@@ -882,6 +897,7 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
         said.push('The rows were read again: select the cells once more')
       }
     }
+    if (compare.current === n) compare.current = undefined
     if (said.length) notify(said.join('. '))
     setResults((all) => all.map((x) => (x.n === n ? { ...next, n, pinned: x.pinned } : x)))
   }
@@ -911,6 +927,7 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
   // a commit that broke off half way: what it saved is not pending any more, the rest moves to the rows of the reloaded result
   const failed = (e: unknown) => {
     txLost(e)
+    if (staleOf(e) && !mayHaveSaved(e)) { setPlan(null); return void offer(e) }
     if (mayHaveSaved(e)) tellWrites({ inTx, wrote: [sent.current.item!.stmt] })
     if (!savedOf(e).length) return
     const { item, p: all } = sent.current, id = item?.resultId ?? '', part = savedPart(all, savedOf(e), deleteOrder(all))
@@ -928,7 +945,7 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
     await hold(async () => {
       const p = await makePlan(); if (!p) return
       if (p.gate.confirm || p.gate.password) return setPlan(p)
-      try { await apply(p.planId) } catch (e) { failed(e); return notify(saveFailed(e, p.statements)) }
+      try { await apply(p.planId) } catch (e) { failed(e); return staleOf(e) && !mayHaveSaved(e) ? undefined : notify(saveFailed(e, p.statements)) }
       applied()
     })
   }

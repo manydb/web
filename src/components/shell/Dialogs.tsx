@@ -15,7 +15,7 @@ import { mayHaveSaved, saveFailed } from '../../utils/failure'
 import { useHeldPlan } from '../../hooks/useHeldPlan'
 import { WAITING, useSend } from '../../hooks/useSend'
 
-export { ask, askMatch, askSecret, confirm } from '../../utils/prompts'
+export { ask, askMatch, askSecret, choose, confirm } from '../../utils/prompts'
 
 // openSession opens a saved connection. A password = "ask" connection answers 422 passwordRequired: the password is asked for here and the call retried.
 // still: whether the user still waits for it (utils/going.ts). When not, no password is asked for in the middle of something else: it throws notWanted.
@@ -134,6 +134,7 @@ export function Prompts() {
       {req.kind === 'prompt' && <input autoFocus aria-label={req.title} className="w-full" type={req.secret ? 'password' : 'text'} autoComplete="off" value={val} onChange={(e) => setVal(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (enterAnswers('prompt', val, req.match)) ok() } }} />}
       <div className={ACTIONS}>
         <button autoFocus={danger} onClick={cancel}>{req.no ?? 'Cancel'}</button>
+        {req.alt && <button onClick={() => done('alt')}>{req.alt}</button>}
         <button className="btn-primary" autoFocus={req.kind === 'confirm' && !danger} disabled={req.kind === 'prompt' && !typedOk(val, req.match)} onClick={ok}>{req.ok ?? (req.kind === 'prompt' ? 'OK' : 'Continue')}</button>
       </div>
     </Dialog>

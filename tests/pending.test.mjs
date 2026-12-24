@@ -1,7 +1,7 @@
 // Run: node --test tests/pending.test.mjs
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { droppedEdits, elements, sameElement, emptyPend, goneColumns, pendCount, withoutColumns, pendOf, setEdit, editedMap, leftOver, savedPart, deleteOrder, onNewRows, rowsMoved, toggleDelete, dupVals, wholeRows, insertsBody, planBody, rowsAway, selectedRows, takeStep, discardQuestion } from '../src/utils/pending.ts'
+import { droppedEdits, elements, sameElement, emptyPend, goneColumns, pendCount, withoutColumns, pendOf, setEdit, editedMap, leftOver, newerValues, savedPart, deleteOrder, onNewRows, rowsMoved, toggleDelete, dupVals, wholeRows, insertsBody, planBody, rowsAway, selectedRows, takeStep, discardQuestion } from '../src/utils/pending.ts'
 
 const cols = [{ name: 'id', pk: true }, { name: 'name' }]
 const cells = [['1', 'a'], ['2', null]]
@@ -187,4 +187,15 @@ test('a staged change stays on an element of a list only while its place holds t
   assert.equal(elements('redis', hash), undefined) // a field is a name, as is the key of a table that has a column called index
   assert.equal(elements('postgres', list('a')), undefined)
   assert.equal(sameElement(undefined, undefined, 'r["f"]'), true)
+})
+
+test('newerValues names what a staged change stands on now, in the words of the terminal', () => {
+  const rows = (name) => (k) => ({ r2: ['2', name] })[k]
+  const p = { ...emptyPend(), edits: { r2: { name: 'mine' } } }
+  assert.equal(newerValues(p, cols, rows('a'), rows('b')), 'Reloaded: name of id=2 is b now (it was a), yours is mine')
+  assert.equal(newerValues(p, cols, rows(null), rows('b')), 'Reloaded: name of id=2 is b now (it was NULL), yours is mine')
+  assert.equal(newerValues({ ...p, edits: { r2: { name: { $: 'null' } } } }, cols, rows('a'), rows('b')), 'Reloaded: name of id=2 is b now (it was a), yours is NULL')
+  assert.equal(newerValues(p, cols, rows('a'), rows('a')), '')
+  assert.equal(newerValues(p, cols, rows('a'), () => undefined), '') // the row is gone: droppedEdits says that
+  assert.equal(newerValues({ ...emptyPend(), deletes: new Set(['r2']) }, cols, rows('a'), rows('b')), 'Reloaded: name of id=2 is b now (it was a), and the row is still marked to be deleted')
 })
