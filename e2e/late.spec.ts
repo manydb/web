@@ -23,15 +23,15 @@ test('import: the preview of the file picked first does not stand under the name
   let first: Route | undefined
   await page.route('**/import/preview', (r) => { if (first) return r.continue(); first = r })
   const pick = (name: string, who: string) => field.setInputFiles({ name, mimeType: 'text/csv', buffer: Buffer.from(`id,name\n9,${who}\n`) })
-  await pick('a.csv', 'from a')
+  await pick('a.csv', 'Anna')
   await expect.poll(() => !!first).toBe(true)
-  await pick('b.csv', 'from b')
-  await expect(dlg.getByText('from b')).toBeVisible()
+  await pick('b.csv', 'Bert')
+  await expect(dlg.getByText('Bert')).toBeVisible()
   const answered = page.waitForResponse('**/import/preview')
   await first!.continue(); await answered
   await page.waitForTimeout(200)
-  await expect(dlg.getByText('from b')).toBeVisible()
-  await expect(dlg.getByText('from a')).toHaveCount(0)
+  await expect(dlg.getByText('Bert')).toBeVisible()
+  await expect(dlg.getByText('Anna')).toHaveCount(0)
 })
 
 test('Beautify leaves a text alone that was changed before its answer came', async ({ page }) => {
