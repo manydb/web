@@ -335,7 +335,9 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
 
   // the body of a run: the selection, else the whole text (all) or the statement at the cursor. Run, the dialog for parameters and Explain all start here
   const scope = (v: EditorView, all: boolean): Record<string, unknown> => runScope(v.state.doc.toString(), v.state.selection.main, all)
+  const closeList = () => { if (view.current) closeCompletion(view.current) } // the list belongs to the typing before; the terminal closes it at every action too
   const run = (all: boolean) => {
+    closeList() // the focus stays in the editor, and the list would lie over the result and take its wheel
     if (built) return void built.write().then((t) => send({ text: t, vars: {} }), (e) => notify(e instanceof Error ? e.message : String(e))) // its values are final: a :name in one is not a parameter
     if (view.current) send(scope(view.current, all))
   }
@@ -424,6 +426,7 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
     }
     const away = !cur?.hasRows || cur.error ? '' : msgView ? 'message' : json && cur.docs ? 'JSON' : chart ? 'chart' : ''
     const h = (e: Event) => { if (e.defaultPrevented) return; const a = (e as CustomEvent).detail.action
+      closeList() // "complete" opens it again
       const on = a === 'toggle_row_detail' && !detail ? 'quick_look' : a // it shows a row, as quick look does
       const why = contextOf() === 'results' || /^copy_|^(column_menu|quick_look)$/.test(on) ? rowsAway(on, away, { message: 'Message', JSON: 'Rows', chart: 'Chart', '': '' }[away], pendCount(P)) : ''
       if (why) { e.preventDefault(); return notify(why) }

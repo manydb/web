@@ -1816,6 +1816,32 @@ test('Enter in the editor keeps the word just typed; an arrow key or Tab takes a
   expect((await text()).split('\n')[2].trim()).toBe('customers')
 })
 
+test('running a statement closes the completion list, which would lie over the result', async ({ page }) => {
+  await connect(page, 'shop')
+  await page.getByRole('button', { name: 'New query', exact: true }).first().click()
+  const ed = page.locator('.cm-content').last(), list = page.locator('.cm-tooltip-autocomplete'), rows = page.getByRole('grid', { name: 'Query result' })
+  await ed.click()
+  await page.keyboard.insertText('select 7 as n')
+  await expect(list).toBeVisible()
+  await page.keyboard.press('ControlOrMeta+Enter')
+  await expect(list).toHaveCount(0)
+  await expect(rows.getByRole('gridcell', { name: '7', exact: true })).toBeVisible()
+  await expect(ed).toBeFocused() // nothing but the run closed it
+  // the list still being made when the statement runs does not open over its result
+  await page.keyboard.press('ControlOrMeta+a')
+  await page.keyboard.insertText('select 8 as n')
+  await page.keyboard.press('ControlOrMeta+Enter')
+  await expect(rows.getByRole('gridcell', { name: '8', exact: true })).toBeVisible()
+  await page.waitForTimeout(500)
+  await expect(list).toHaveCount(0)
+  // as in the terminal, every action closes it, and "complete" opens it
+  await page.keyboard.press('Control+d'); await page.keyboard.press('Control+Space')
+  await expect(list).toBeVisible()
+  await page.keyboard.press('Control+d'); await page.keyboard.press('Alt+g')
+  await expect(list).toHaveCount(0)
+  await expect(ed).toBeFocused()
+})
+
 test.describe('structure', () => {
   test('Delete on a column works with the first click', async ({ page }) => {
     await connect(page, 'locked')
