@@ -302,7 +302,7 @@ export function Workspace({ sid, target }: { sid: string; target?: Target }) {
     openHit(ref, { Filters: [{ Column: o.Column, Op: op, Value: o.Value, Enabled: true }], Or: (o.Condition || '').toLowerCase() === 'or' })
   }, [info.data, meta.data])
 
-  // A toast is one short line; a server error can run to pages, so the rest waits behind "Details" and the toast stays until dismissed.
+  // A toast is one short line, and up to three for the reason below it; a server error can run to pages, so the rest waits behind "Details" and the toast stays until dismissed.
   const notify = useCallback((m: string) => { clearTimeout(toastTimer.current); setToast(m); setSaid((n) => n + 1); setDetails(''); if (m.length <= 140 && !m.includes('\n')) toastTimer.current = setTimeout(() => setToast(''), 3500) }, [])
   useEffect(() => { // joined to the message that is there ("saved"), and stays until it is dismissed
     const h = (e: Event) => { const m = 'It ran, but was ' + (e as CustomEvent<string>).detail; clearTimeout(toastTimer.current); setToast((t) => (t ? `${t} · ${m}` : m)); setDetails('') }
@@ -1085,7 +1085,7 @@ export function Workspace({ sid, target }: { sid: string; target?: Target }) {
       {toast && (
         // above the status bar and a tab's footer, so its row count, paging and Load more stay in reach
         <div className="fixed bottom-[68px] max-[760px]:bottom-[104px] left-1/2 -translate-x-1/2 flex items-center gap-2 bg-[var(--notification-bg,var(--ink))] text-[var(--notification-fg,var(--canvas))] py-1.5 pr-1.5 pl-3.5 rounded-lg z-[60] font-medium max-w-[min(720px,90vw)] shadow-pop motion-safe:animate-rise" role="status">
-          <span key={said} className="flex-1 min-w-0">{toast.split('\n').slice(0, 2).map((l, k) => <span key={k} className={k ? 'block truncate font-normal' : toast.includes('\n') ? 'block' : 'block truncate'}>{visible(clip(l.trim(), 140))}</span>)}</span>
+          <span key={said} className="flex-1 min-w-0">{toast.split('\n').slice(0, 2).map((l, k) => <span key={k} className={k ? 'line-clamp-3 wrap-anywhere font-normal' : toast.includes('\n') ? 'block' : 'block truncate'}>{visible(clip(l.trim(), k ? 400 : 140))}</span>)}</span>
           {(toast.length > 140 || toast.includes('\n')) && <button className={TOAST_GHOST} onClick={() => setDetails(toast)}>Details</button>}
           <button className={TOAST_GHOST} onClick={() => setToast('')} aria-label="Dismiss"><Icon n="x" /></button>
         </div>
