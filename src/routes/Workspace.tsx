@@ -84,6 +84,8 @@ const PAGES = { builder: 'Query builder', diagram: 'Diagram', metrics: 'Metrics'
 const tabText = (t: Tab): string => (t.name ? t.name : t.kind === 'table' ? t.obj.Name : t.kind === 'query' ? `Query ${t.n}` : String(PAGES[t.kind])) // tabLabel as plain text, for accessible names
 const tabLabel = (t: Tab) => (t.name ? t.name : t.kind === 'table' ? t.obj.Name : t.kind === 'query' ? <>Query <span className="font-mono text-caption text-ink-3">{t.n}</span></> : PAGES[t.kind])
 
+let byKey = false // the keys for the next and the previous workspace were pressed: the one that comes takes the focus
+
 export function Workspace({ sid, target }: { sid: string; target?: Target }) {
   const qc = useQueryClient()
   const nav = useNavigate()
@@ -108,7 +110,7 @@ export function Workspace({ sid, target }: { sid: string; target?: Target }) {
   const [focus, setFocus] = useState(0)
   // One pane is active: the one with the keyboard focus. The focus arriving in a pane (a click, Tab, a focus key) makes it the active one,
   // and an action that goes to a pane (toPane) takes the focus there once it is drawn, also after the palette it came from has closed.
-  const goPane = useRef(false)
+  const goPane = useRef(false) // set alone: to the tab that shows next in the active pane, after an action that hides or closes the one with the focus. Not after a click in the sidebar, whose keys stay there
   const toPane = (pn: number) => { goPane.current = true; setFocus(pn) }
   const enterPane = (pn: number) => { // a press of the mouse. What it lands on may not take the focus, and the other pane must not keep it then
     const at = document.activeElement?.closest<HTMLElement>('[data-pane]')
@@ -202,6 +204,7 @@ export function Workspace({ sid, target }: { sid: string; target?: Target }) {
   useEffect(() => {
     if (!info.data || !meta.data || restored.current) return
     restored.current = true; setTabsBack(true)
+    if (byKey) { byKey = false; goPane.current = true }
     const was = loadTabs(sid)
     if (!was?.tabs.length) return
     const { v: sv, gone } = tabsFor(was, info.data.database)
@@ -438,7 +441,7 @@ export function Workspace({ sid, target }: { sid: string; target?: Target }) {
   const walk = (d: number) => {
     const t = trail.current, j = t.i + d
     if (j < 0 || j >= t.list.length) return notify(d < 0 ? 'Nothing to go back to' : 'Nothing to go forward to')
-    t.i = j; openObj(t.list[j], false)
+    t.i = j; goPane.current = true; openObj(t.list[j], false)
   }
   // a search hit opens its table in a fresh tab with the hit's filters, so a tab with edits is never replaced
   // a structure change renamed the table: its tabs move on to the new name and the sidebar lists it
@@ -446,7 +449,7 @@ export function Workspace({ sid, target }: { sid: string; target?: Target }) {
     setTabs((l) => l.map((t) => (t.kind === 'table' && sameRef(t.obj, o) ? { ...t, obj: { ...t.obj, Name: name } } : t)))
     objectsChanged(qc, sid)
   }
-  const openHit = (o: ObjRef, filters: FilterSet) => { addTab({ kind: 'table', obj: o, filters, from: filters }) }
+  const openHit = (o: ObjRef, filters: FilterSet) => { goPane.current = true; addTab({ kind: 'table', obj: o, filters, from: filters }) }
   const newQuery = (text = '', autorun = false, q?: SavedRef, back?: boolean) => {
     const id = addTab({ kind: 'query', n: ++queries.current, text, autorun, fresh: true, back, ...(q && { name: q.Name, saved: { Path: q.Path, Name: q.Name, Folder: q.Folder, Shared: q.Shared } }) }); texts.current[id] = text
   }
@@ -491,9 +494,10 @@ export function Workspace({ sid, target }: { sid: string; target?: Target }) {
   const close = async (id: number) => {
     const t = tabs.find((x) => x.id === id); if (!t) return
     if (!(await okToDrop([t]))) return
-    const rest = tabs.filter((x) => x.id !== id)
+    const rest = tabsNow.current.filter((x) => x.id !== id) // a tab may have been opened while it asked
+    goPane.current = true
     setTabs(rest)
-    if (actives[t.pane] === id) setActive(t.pane, rest.filter((x) => x.pane === t.pane).at(-1)?.id ?? 0)
+    if (activesNow.current[t.pane] === id) setActive(t.pane, rest.filter((x) => x.pane === t.pane).at(-1)?.id ?? 0)
   }
   // A tab whose component failed: React has dropped its state, so what the workspace knows of it goes into the tab, for Try again to start
   // from. A statement or a question that ran when the tab opened does not run a second time.
@@ -509,12 +513,12 @@ export function Workspace({ sid, target }: { sid: string; target?: Target }) {
     setPlan(null); setTool(''); setPublishing(null); setNotebook(null); setFake(null); setHelp(false)
   }
   const keepTabs = (keep: (t: Tab) => boolean) => {
-    const rest = tabs.filter(keep)
+    const rest = tabsNow.current.filter(keep)
     setTabs(rest)
     setActives(([a, b]) => [rest.some((x) => x.id === a) ? a : rest.filter((x) => x.pane === 0).at(-1)?.id ?? 0, rest.some((x) => x.id === b) ? b : rest.filter((x) => x.pane === 1).at(-1)?.id ?? 0])
     if (!rest.some((x) => x.pane === 1)) { setSplit(false); setFocus(0) }
   }
-  const closeWhere = async (keep: (t: Tab) => boolean) => { if (await okToDrop(tabs.filter((t) => !keep(t)))) keepTabs(keep) }
+  const closeWhere = async (keep: (t: Tab) => boolean) => { const out = tabs.filter((t) => !keep(t)), ids = new Set(out.map((t) => t.id)); if (await okToDrop(out)) { goPane.current = true; keepTabs((t) => !ids.has(t.id)) } } // those it asked about, and none that came since
   // A plan that deleted or renamed objects was applied (Plan.then). The tabs of what is gone close without a question (askEdits asked before it was sent): their table is
   // not there any more, so neither is anything to send to it. The answer is what the toast adds to "Changes sent".
   const goneWith = (then: Plan['then']) => (t: Tab) => !!then && t.kind === 'table' && (then.droppedSchema !== undefined ? t.obj.Schema === then.droppedSchema : !!then.dropped?.some((o) => sameRef(o, t.obj)))
@@ -559,6 +563,7 @@ export function Workspace({ sid, target }: { sid: string; target?: Target }) {
   const cycle = (d: number) => {
     const ids = Object.values(openSessions())
     if (ids.length < 2) return notify('Only one workspace is open')
+    byKey = true
     nav({ to: '/s/$sessionId', params: { sessionId: ids[(Math.max(0, ids.indexOf(sid)) + d + ids.length) % ids.length] } })
   }
   const splitRight = () => {
@@ -777,7 +782,7 @@ export function Workspace({ sid, target }: { sid: string; target?: Target }) {
   act.current = (action: string) => {
     const mine = tabs.filter((t) => t.pane === p) // tab keys cycle inside the focused pane
     const idx = mine.findIndex((t) => t.id === active)
-    const go = (j: number) => mine.length && setActive(p, mine[(j + mine.length) % mine.length].id)
+    const go = (j: number) => { const t = mine[(j + mine.length) % mine.length]; if (t) { goPane.current = true; setActive(p, t.id) } }
     const n = /^tab_(\d)$/.exec(action)
     if (action.startsWith('plugin:')) return pluginRun.current(action.slice(7))
     const no = i.refused?.[action]
@@ -859,7 +864,7 @@ export function Workspace({ sid, target }: { sid: string; target?: Target }) {
       if (ev.defaultPrevented) return
       return split ? toPane(1 - focus) : notify('No split: use Split pane right or Split pane down first')
     }
-    if (n) return mine[Number(n[1]) - 1] && setActive(p, mine[Number(n[1]) - 1].id)
+    if (n) return mine[Number(n[1]) - 1] && go(Number(n[1]) - 1)
     // tab-level actions: the active tab (or the sidebar) claims the event by calling preventDefault
     const ev = new CustomEvent('manydb:action', { detail: { action }, cancelable: true })
     window.dispatchEvent(ev)
@@ -1071,7 +1076,7 @@ export function Workspace({ sid, target }: { sid: string; target?: Target }) {
       {infoDlg && <DetailsDialog sid={sid} info={i} onClose={() => setInfoDlg(false)} onSaved={() => { setInfoDlg(false); qc.invalidateQueries({ queryKey: ['session', sid] }) }} />}
       {settingsDlg && <SettingsDialog notify={notify} onClose={() => setSettingsDlg(false)} />}
       {recentDlg && <RecentDialog onClose={() => setRecentDlg(false)} onPick={(e) => openRecentFile(e).then(withFile, (e) => notify(e.message))} />}
-      {palette && <PaletteHost sid={sid} info={i} dbs={dbs.data?.databases ?? []} bindings={bindings} onTable={(o, nt) => openObj(o, true, undefined, !!nt)} onSql={newQuery} onDb={switchDb} onAction={(a) => act.current(a)} onNotify={notify} onClose={() => setPalette(false)} />}
+      {palette && <PaletteHost sid={sid} info={i} dbs={dbs.data?.databases ?? []} bindings={bindings} onTable={(o, nt) => { goPane.current = true; openObj(o, true, undefined, !!nt) }} onSql={newQuery} onDb={switchDb} onAction={(a) => act.current(a)} onNotify={notify} onClose={() => setPalette(false)} />}
       {plan && <PlanDialog sid={sid} plan={plan} onClose={() => setPlan(null)} before={() => askEdits([...tabs.filter((t) => dirty.current[t.id] && goneWith(plan.then)(t)), ...stagedIn(plan.then?.emptied)])} onApplied={() => { const closed = afterPlan(plan.then); dropEdits(plan.then?.emptied); setPlan(null); objectsChanged(qc, sid); planWritten(qc, sid, plan.tables); notify(closed ? `Changes sent.${closed}` : plan.done ?? 'Changes sent') }}
         onFailed={(e) => { if (mayHaveSaved(e)) { objectsChanged(qc, sid); planWritten(qc, sid, plan.tables) } }} />}
       {pending && machine.current && <WhichKey prefix={km!.prefix} ctx={pending} keys={machine.current.bindings(pending).filter(offered())} help={km!.bindings.find((b) => b.Action === 'help' && !b.NoPrefix)?.Key} supported={supported} />}
