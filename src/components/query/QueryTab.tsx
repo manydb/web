@@ -17,7 +17,7 @@ import { ChartView } from '../parts'
 import { useVim } from './useVim'
 import { CopyAsDialog } from './CopyAsDialog'
 import { ExportDialog } from '../tools/ExportDialog'
-import { PARAM_FORMATS, VariablesDialog, type Params } from './VariablesDialog'
+import { PARAM_FORMATS, VariablesDialog, type ParamTypes, type Params } from './VariablesDialog'
 import { Dialog, GateFields, On, PlanDialog, ask, confirm } from '../shell/Dialogs'
 import { WAITING, useSend } from '../../hooks/useSend'
 import { Icon } from '../shell/Icon'
@@ -52,6 +52,7 @@ import { sqlBidi } from './bidi'
 
 // parameter values are remembered per session, so running a statement again pre-fills the dialog
 const savedVars: Record<string, Record<string, string>> = {}
+const savedTypes: Record<string, ParamTypes> = {} // what was picked for them where the dialog asks
 // by connection and by the text of a statement: the parameter format and the values, by the names it has alone, it last ran with. Explain starts from them
 const savedRuns: Record<string, Record<string, { format: string; vals: Record<string, string> }>> = {}
 const rememberRun = (sid: string, asked: Params, vals: Record<string, string>, format: string) => {
@@ -388,7 +389,7 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
       run_current: () => run(false), run_all: () => run(true), cancel_query: cancel, explain: explainNow, pin_connection: () => (info.pinnable ? togglePin() : notify(`${info.driver} cannot pin a connection to a tab`)),
       toggle_results: () => setShowRes((v) => !v),
       wrap_lines: () => { setFlag('manydb-wrap', !wrap); setWrap(!wrap) },
-      cleanup_variables: () => { delete savedVars[sid]; delete savedRuns[sid]; notify('Forgot the remembered variables') },
+      cleanup_variables: () => { delete savedVars[sid]; delete savedTypes[sid]; delete savedRuns[sid]; notify('Forgot the remembered variables') },
       toggle_comment: () => view.current && toggleComment(view.current), block_comment: () => view.current && toggleBlockComment(view.current),
       upper_case: () => mapSel((t) => t.toUpperCase()), lower_case: () => mapSel((t) => t.toLowerCase()),
       capitalize: () => mapSel((t) => t.toLowerCase().replace(/(^|[^\p{L}\p{N}_])(\p{L})/gu, (_, a, b) => a + b.toUpperCase())),
@@ -1075,9 +1076,9 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
       {cur && <div role="tabpanel" id={`${uid}-panel`} aria-labelledby={`${uid}-tab-${active}`} className="contents" onFocusCapture={noteFocus}><Boundary name="The result" note={KEPT} of={`${active} ${cur.resultId} ${json} ${chart} ${msgView}`}>{resultsView()}</Boundary></div>}
       </>}
       <Boundary name="This dialog" note={KEPT} dialog onClose={() => { setVars(null); setExplain(null); setDlg(''); setToSet(null); setPlan(null); setHmenu(null); setCmenu(null) }}>
-      {vars && <VariablesDialog sid={sid} asked={vars.asked} verb={vars.explain ? 'Explain' : 'Run'} init={vars.explain ? { ...savedVars[sid], ...lastRun(vars.asked)?.vals } : savedVars[sid] ?? {}} format={vars.format ?? String(ed.ParamFormat || 'colon')} onClose={() => { if (vars.refused) notify(vars.refused); setVars(null) }}
+      {vars && <VariablesDialog sid={sid} asked={vars.asked} verb={vars.explain ? 'Explain' : 'Run'} initTypes={savedTypes[sid] ?? {}} init={vars.explain ? { ...savedVars[sid], ...lastRun(vars.asked)?.vals } : savedVars[sid] ?? {}} format={vars.format ?? String(ed.ParamFormat || 'colon')} onClose={() => { if (vars.refused) notify(vars.refused); setVars(null) }}
         onFormat={(f) => paramsOf(vars.body, f)}
-        onRun={(v, f, asked) => { savedVars[sid] = { ...savedVars[sid], ...v }; rememberRun(sid, asked, v, f); const b = vars.body; setVars(null); const filled = { ...b, vars: v, paramFormat: f }; if (vars.explain) setExplain(filled); else send(filled, vars.agreed) }} />}
+        onRun={(v, types, f, asked) => { savedVars[sid] = { ...savedVars[sid], ...v }; savedTypes[sid] = { ...savedTypes[sid], ...types }; rememberRun(sid, asked, v, f); const b = vars.body; setVars(null); const filled = { ...b, vars: v, varTypes: types, paramFormat: f }; if (vars.explain) setExplain(filled); else send(filled, vars.agreed) }} />}
       {explain && <ExplainDialog sid={sid} body={explain} onParams={(e) => { setExplain(null); setVars({ asked: e.body, body: explain, format: explain.paramFormat as string | undefined, explain: true, refused: e.body.refused ? e.message : undefined }) }} onSql={onSql} notify={notify} onClose={() => setExplain(null)} />}
       {dlg === 'export' && cur && <ExportDialog sid={sid} dialect={info.caps.Dialect} notify={notify} onClose={() => setDlg('')} source={{ mode: 'query', text: cur.stmt, columns: [], limit, resultId: cur.resultId, loaded: cur.cells.length, cut: cur.truncated }} />}
       {toSet && toSet.of === cur?.n && cur?.table && <SetValueDialog sid={sid} schema={cur.table.schema} col={cur.columns[toSet.col].name} dialect={info.caps.Dialect} onClose={() => setToSet(null)} onPick={(v) => pickNow.current(v)} />}
