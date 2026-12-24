@@ -5,8 +5,7 @@ import { markOrder } from '../../utils/visible'
 import { ownWay } from '../../utils/bidi'
 import { clip, type ResultCol, type Sort, type Val } from '../../utils/api'
 import type { CellTarget } from './CellEditor'
-import { rowWkt } from '../../utils/wkb'
-import { isCut } from '../../utils/cutcell'
+import { geomText } from '../../utils/geom'
 import { rowOrder } from '../../utils/results'
 import { columnsIn } from '../../utils/columns'
 import { useColumnView } from './useColumnView'
@@ -15,7 +14,7 @@ import { Icon } from '../shell/Icon'
 
 export { isNumeric } from './numeric'
 
-export type GridRow = { key: string; cells: (string | null)[]; state: 'clean' | 'new' | 'deleted' }
+export type GridRow = { key: string; cells: (string | null)[]; state: 'clean' | 'new' | 'deleted'; geom?: Record<number, string> /* the text of the cells that hold a geometry, by column */ }
 
 type Props = {
   columns: ResultCol[]
@@ -44,7 +43,7 @@ type Props = {
   onCursor?: (col: number, range: Range | null) => void // the cursor column and the shift-selected rectangle changed
   onFind?: (dir: 0 | 1 | -1) => void // / opens find, n / N step through the matches
   zebra?: boolean // [table] alternating_rows
-  spatial?: boolean // [table] decode_spatial: (E)WKB cells show as WKT
+  spatial?: boolean // [table] decode_spatial: geometries show as text
   colTips?: Record<string, string> // column name -> header tooltip (type, nullable, default, key)
   onCellMenu?: (x: number, y: number) => void // right-click on a cell, Shift+F10 or the ContextMenu key
   onAddRow?: () => void // double-click in the empty space below the last row
@@ -301,7 +300,7 @@ export function Grid({ columns, rows, sort, onSort, edited, editable, onOpen, se
                 const ed = edited?.[row.key]?.[c.name]
                 const val = show(ed, row.cells[i])
                 const kind = specialOf(ed, val, isNew)
-                const wkt = spatial && val && !isCut(val) ? rowWkt(row.cells, i, val) : null
+                const wkt = (spatial && geomText(row, i, val)) || null
                 const rtl = !kind && ownWay(val!) // such a value starts at its right end: that end must show when it is cut
                 const cur = sel && col === i, picked = ed === undefined && (sel || mk || inRange(v.index, i)) // picked: with a theme that has a cell_selection styles.css sets its text, and the ground of the cursor's cell
                 return (
@@ -309,7 +308,7 @@ export function Grid({ columns, rows, sort, onSort, edited, editable, onOpen, se
                       del ? 'text-del line-through decoration-1' : ed !== undefined ? 'text-edit' : kind ? (picked ? 'text-ink-2' : 'text-ink-3') : ''} ${
                       ed !== undefined ? MOD_BG : cur ? CUR_BG : picked ? SEL_BG : del ? DEL_BG : isNew ? NEW_BG : band || 'group-hover:bg-hover'} ${
                       cur ? CUR : ed !== undefined ? 'shadow-[inset_0_-2px_0_var(--edit)]' : ''}`} style={{ width: colW[i], marginLeft: gap(n) }}
-                    title={clip(ed !== undefined ? `was: ${row.cells[i] ?? 'NULL'}` : (wkt ?? val ?? 'NULL'), 2000)}
+                    title={clip(ed !== undefined ? `was: ${(spatial && row.geom?.[i]) || (row.cells[i] ?? 'NULL')}` : (wkt ?? val ?? 'NULL'), 2000)}
                     onClick={(e) => {
                       if (e.ctrlKey || e.metaKey) { onSelect?.(row.key); setCol(i); return open(row, i, true) } // ctrl+click: quick look (read only)
                       if (e.shiftKey && curRow >= 0) { if (!anchor) setAnchor({ r: curRow, c: col }) } else setAnchor(null); onSelect?.(row.key); setCol(i)

@@ -2,6 +2,7 @@ import { handoffPut, handoffTake, linkWithToken } from './links'
 import { confirm } from './prompts'
 import { logoutSteps } from './logout'
 import { openSessions } from './workspaces'
+import type { Shown } from './geom'
 import { movedTo, placeHeaders, show } from './showing'
 
 // Types use the Go field names of the db/config structs (the API serializes them as-is).
@@ -241,6 +242,7 @@ export type ResultCol = { name: string; type: string; pk?: boolean; auto?: boole
 export type ResultData = {
   resultId?: string; columns: ResultCol[]; cells: (string | null)[][]; docs?: string[]; affected: number
   cutId?: string // some large binary cells are cut (utils/cutcell.ts): the result on the server that has them whole
+  shown?: Shown // the text of the cells that hold a geometry (utils/geom.ts)
   docsLeft?: boolean // docs was left out, because it is large: ask for it with onlyDocs
   hasRows: boolean; message?: string; durationMs: number; truncated: boolean; editable: boolean
   unordered?: string // a table page without a fixed order: what to tell the user
