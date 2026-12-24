@@ -273,3 +273,20 @@ test('a message that is said again stays its full time from then', async ({ page
   await expect(said).toBeVisible()
   await expect(said).toHaveCount(0)
 })
+
+test('a failed job opens its whole message with all of the output, not only the end of it', async ({ page }) => {
+  const lines = Array.from({ length: 200 }, (_, i) => `psql: line ${i + 1}`), err = 'exit status 1 (what it restored before that stays in the database)'
+  await page.route(/\/sessions\/[^/]+\/jobs$/, (r) => r.fulfill({ json: { lost: '', jobs: [{ id: 'j1', kind: 'restore', title: 'Restore nightly.sql', done: true, err, progress: -1, file: '', created: '2026-12-24T10:00:00Z', lines: lines.slice(-20) }] } }))
+  await page.route(/\/sessions\/[^/]+\/jobs\/j1$/, (r) => r.fulfill({ json: { done: true, error: err, rows: 0, batches: 0, total: 0, checked: 0, hits: [], lines } }))
+  await connect(page)
+  await page.getByRole('button', { name: /^Jobs/ }).last().click()
+  const drawer = page.getByRole('region', { name: 'Jobs', exact: true })
+  await expect(drawer.getByText('psql: line 200')).toBeVisible()
+  await expect(drawer.getByText('psql: line 1', { exact: true })).toHaveCount(0)
+  await drawer.getByRole('button', { name: 'Show message' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Restore nightly.sql' })
+  await expect(dialog.getByText(err)).toBeVisible()
+  await expect(dialog.getByRole('region', { name: 'Output' })).toHaveText(lines.join('\n'))
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+})
