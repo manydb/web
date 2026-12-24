@@ -201,11 +201,23 @@ const lastIn = new WeakMap<Element, Element>()
 export function noteFocus(tab: Element, el: Element) { if (tab.contains(el) && el.closest('[data-ctx]')) lastIn.set(tab, el) }
 
 // focusTab moves the keyboard focus into a tab (or an empty pane), unless it is in there already.
+// A table that is still loading has no region yet: the focus goes on to it once it is drawn, unless it has moved by then.
 export function focusTab(tab: HTMLElement) {
   if (tab.contains(document.activeElement)) return
+  enter(tab)
+  const at = document.activeElement
+  if (regionsOf(tab).length) return
+  const drawn = new MutationObserver(() => {
+    const here = document.activeElement
+    if (tab.isConnected && (here === at || here === document.body) && !tab.hidden) { if (!regionsOf(tab).length) return; enter(tab) }
+    drawn.disconnect()
+  })
+  drawn.observe(tab, { childList: true, subtree: true })
+}
+const regionsOf = (tab: Element) => [...tab.querySelectorAll<HTMLElement>('[data-ctx]')].filter((el) => el.getClientRects().length > 0 && !/^(filterbar|find)$/.test(el.dataset.ctx!))
+function enter(tab: HTMLElement) {
   const seen = (el: Element) => el.getClientRects().length > 0, was = lastIn.get(tab)
-  const regions = [...tab.querySelectorAll<HTMLElement>('[data-ctx]')].filter(seen)
-  const target = was && tab.contains(was) && seen(was) ? was as HTMLElement : targetIn(regions.find((el) => !/^(filterbar|find)$/.test(el.dataset.ctx!)) ?? tab)
+  const target = was && tab.contains(was) && seen(was) ? was as HTMLElement : targetIn(regionsOf(tab)[0] ?? tab)
   target?.focus()
   if (!target || document.activeElement !== target) { // nothing in there takes the focus just now: the tab itself, and only for this once, or every click beside a control would focus it
     tab.tabIndex = -1; tab.focus()
