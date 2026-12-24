@@ -4,6 +4,7 @@ import { useNavigate } from '@tanstack/react-router'
 import { ApiError, adviceOf, api, download, etags, saveBlob, signOut, type Connection, type Meta, type SessionInfo } from '../utils/api'
 import { enterSubmits } from '../utils/forms'
 import { Dialog, ask, askMatch, askSecret, closeSession, confirm, notWanted, openSession } from '../components/shell/Dialogs'
+import { endClick } from '../components/shell/Layer'
 import { RecentDialog } from '../components/shell/RecentDialog'
 import { TabMenu } from '../components/shell/TabMenu'
 import { Help, SettingsDialog, viewerCode, workspaceCode } from '../components/parts'
@@ -303,7 +304,7 @@ export function Connections() {
                   const where = fileBased.includes(c.Driver) ? c.Database : `${c.Host}${c.Port ? ':' + c.Port : ''}${c.Database ? '/' + c.Database : ''}`
                   return (
                     <div className="flex items-center gap-3 min-h-[60px] py-2.5 pl-2.5 pr-3 border-t border-rule first:border-t-0 first:rounded-t-[9px] last:rounded-b-[9px] cursor-pointer hover:bg-hover focus-visible:-outline-offset-2 max-[760px]:flex-wrap max-[760px]:gap-y-1.5" key={c.Name} role="listitem" aria-label={`${c.Name}, ${LABELS[c.Driver] ?? c.Driver}${open[c.Name] ? ', open' : ''}`} aria-description={open[c.Name] ? 'Enter resumes it' : 'Enter connects'} style={{ '--c': themed(c.Color || tagColor(c)) } as CSSProperties} tabIndex={0} aria-busy={connect.isPending ? connect.variables === c.Name : reopening === c.Name} draggable={!c.Source} onDragStart={() => setDrag(c.Name)} onDragEnd={() => setDrag(null)}
-                      onClick={(e) => { if (e.detail > 1 || (e.target as HTMLElement).closest('button')) return; openConn(c) }} // detail 2: the second press of a double click, by now perhaps on another row
+                      onClick={(e) => { if (e.detail > 1 || (e.target as HTMLElement).closest('button')) return; endClick(); openConn(c) }} // detail 2: the second press of a double click, by now perhaps on another row
                       onKeyDown={(e) => { if (e.target !== e.currentTarget) return; if (e.key === 'Enter') openConn(c); else if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) { e.preventDefault(); const r = e.currentTarget.getBoundingClientRect(); setRowMenu({ x: r.left + 40, y: r.bottom, c, idx }) } }}
                       onContextMenu={(e) => { e.preventDefault(); setRowMenu({ x: e.clientX, y: e.clientY, c, idx }) }}>
                       <div className="w-1 h-[34px] flex-none rounded-[2px] bg-[var(--c,var(--rule-2))]" aria-hidden />
@@ -320,7 +321,7 @@ export function Connections() {
                       <div className="flex items-center gap-2.5 max-[760px]:basis-full max-[760px]:pl-12">
                         {c.lastConnected && <span className="mr-1 text-small text-ink-3 whitespace-nowrap max-[760px]:mr-auto" title={new Date(c.lastConnected).toLocaleString()}>connected {ago(c.lastConnected)}</span>}
                         <button className="btn-ghost btn-icon max-[760px]:ml-auto" aria-label={`More actions for ${c.Name}`} aria-haspopup="menu" title="Connect, edit, duplicate, copy as URL, test, delete" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setRowMenu({ x: r.left, y: r.bottom + 2, c, idx }) }}><Icon n="more" /></button>
-                        <button className="min-w-[8.5em]" aria-label={connect.isPending && connect.variables === c.Name ? `Connecting to ${c.Name}…` : open[c.Name] ? `Resume ${c.Name}` : reopening === c.Name ? `Reopening ${c.Name}…` : `Connect to ${c.Name}`} disabled={connect.isPending} onClick={(e) => { if (e.detail < 2) openConn(c) }}>{connect.isPending && connect.variables === c.Name ? 'Connecting…' : open[c.Name] ? 'Resume' : reopening === c.Name ? 'Reopening…' : 'Connect'}</button>
+                        <button className="min-w-[8.5em]" aria-label={connect.isPending && connect.variables === c.Name ? `Connecting to ${c.Name}…` : open[c.Name] ? `Resume ${c.Name}` : reopening === c.Name ? `Reopening ${c.Name}…` : `Connect to ${c.Name}`} disabled={connect.isPending} onClick={(e) => { if (e.detail < 2) { endClick(); openConn(c) } }}>{connect.isPending && connect.variables === c.Name ? 'Connecting…' : open[c.Name] ? 'Resume' : reopening === c.Name ? 'Reopening…' : 'Connect'}</button>
                       </div>
                     </div>
                   )

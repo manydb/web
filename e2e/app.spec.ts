@@ -226,7 +226,7 @@ test.describe('browsing', () => {
     await item(page, 'customers').dblclick()
     await expect(names).toHaveText(['orders', 'customers', 'customers'])
     // from a query tab there is nothing to take the place of: the first click adds the tab, and the second adds no other.
-    // At a hand's pace: by the second click the list may have moved under the pointer (Recent has taken the table in), and the click is still this row's
+    // At a hand's pace: by the second click the server has long answered, and the click is still this row's
     await page.getByRole('button', { name: 'New query', exact: true }).first().click()
     const row = (await item(page, 'big_orders').boundingBox())!, at = [row.x + 40, row.y + row.height / 2] as const
     await page.mouse.click(...at)
@@ -234,7 +234,7 @@ test.describe('browsing', () => {
     await page.waitForTimeout(300)
     await page.mouse.down({ clickCount: 2 }); await page.mouse.up({ clickCount: 2 }) // the second press of a double click, and only that (mouse.click would press twice)
     await expect(names).toHaveText(['orders', 'customers', 'customers', 'big_orders'])
-    await expect(item(page, 'big_orders')).toBeVisible() // the second click did not fold the section the row is in
+    await expect(page.getByRole('tree', { name: 'Objects' }).getByText('big_orders', { exact: true }).last()).toBeVisible() // the second click did not fold the section the row is in
     await page.waitForTimeout(800) // the tab that waited for a double click is gone by now, and nothing else has moved
     await expect(names).toHaveText(['orders', 'customers', 'customers', 'big_orders'])
   })
@@ -284,6 +284,7 @@ test.describe('browsing', () => {
     await runSQL(page, `create table ${name} (id integer primary key)`)
     await page.getByRole('button', { name: 'Refresh the list' }).click()
     await listed.click()
+    await page.mouse.move(700, 500) // Recent takes it in once the pointer has left the list
     await expect(listed).toHaveCount(2) // under Recent and under Tables
     await runSQL(page, `drop table ${name}`)
     await page.getByRole('button', { name: 'Refresh the list' }).click()
@@ -298,6 +299,7 @@ test.describe('browsing', () => {
     await page.getByRole('button', { name: 'Refresh the list' }).click()
     await item(page, name).click()
     await expect(grid.getByRole('gridcell', { name: 'kept' })).toBeVisible()
+    await page.mouse.move(700, 500) // the row under the pointer has its buttons in its name
     // renamed: the tab that is open on it shows the same rows under the new name
     await item(page, name).click({ button: 'right' })
     await page.getByRole('menuitem', { name: 'Rename…' }).click()

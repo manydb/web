@@ -1,7 +1,7 @@
 // Open Anything palette: fuzzy search over tables, tabs and actions.
 import { useEffect, useId, useRef, useState } from 'react'
 import { Icon } from './Icon'
-import { pointerMoved, useReturnFocus } from './Layer'
+import { endClick, pointerMoved, useReturnFocus } from './Layer'
 import { raiseModal } from '../../utils/keys'
 
 // found: a match whatever the label says (the server found it for the text). run gets true for alt+Enter: open the hit in a new tab
@@ -73,7 +73,7 @@ export function Palette({ items, onClose, title, placeholder = 'Tables, queries,
         </div>
         <div ref={list} className="flex-auto min-h-0 max-h-[50vh] overflow-auto overscroll-contain p-1" role="listbox" id={uid} aria-label="Results">
           {shown.map((it, i) => (
-            <div key={it.group + it.label + i} role="option" id={`${uid}-${i}`} aria-selected={i === at} className={`flex items-center gap-3 h-8 px-2.5 rounded-md cursor-pointer ${i === at ? 'bg-soft-2' : ''}`} onMouseMove={(e) => { if (i !== at && pointerMoved(e)) setAt(i) }} onClick={() => pick(it)}>
+            <div key={it.group + it.label + i} role="option" id={`${uid}-${i}`} aria-selected={i === at} className={`flex items-center gap-3 h-8 px-2.5 rounded-md cursor-pointer ${i === at ? 'bg-soft-2' : ''}`} onMouseMove={(e) => { if (i !== at && pointerMoved(e)) setAt(i) }} onClick={() => { endClick(); pick(it) }}>
               <span className={`w-11 flex-none whitespace-nowrap text-caption font-medium ${i === at ? 'text-ink-2' : 'text-ink-3'}`}>{it.group}</span><span className={`flex-1 min-w-0 truncate ${WORDS.has(it.group) ? '' : 'font-mono text-small'}`}>{it.label}</span>{it.detail && <span className={`${i === at ? 'text-ink-2' : 'text-ink-3'} text-caption truncate max-w-[40%] ${/\s/.test(it.detail) ? '' : 'font-mono'}`}>{it.detail}</span>}
             </div>
           ))}

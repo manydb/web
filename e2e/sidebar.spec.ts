@@ -461,10 +461,12 @@ test('an entry of a database\'s menu closes the list too: its dialog has the foc
 test('after a double click the keys act on the table that was double-clicked, though the list moved', async ({ page }) => {
   const given: Given = { objects: tables(9), pinned: ['.' + name(8)], recent: ['.' + name(7), '.' + name(6)] }
   await open(page, given)
-  await page.route('**/api/state/touch?*', (r) => { const k = r.request().postDataJSON().Item as string; given.recent = [k, ...given.recent!.filter((x) => x !== k)]; return r.fulfill({ json: {} }) })
+  let elsewhere = 0
+  await page.route('**/api/state/touch?*', (r) => { const k = r.request().postDataJSON().Item as string; given.recent = ['.elsewhere_' + elsewhere++, k, ...given.recent!.filter((x) => x !== k)]; return r.fulfill({ json: {} }) })
   const press = async (k: string) => { await page.keyboard.press('Control+d'); await page.keyboard.press(k) }
   const asked = page.getByRole('dialog'), marks = page.getByRole('toolbar', { name: 'Marked items' })
   const names = () => tree(page).locator('[data-sb-item] .flex-1').allInnerTexts()
+  // the list waits for the pointer to leave it, except when something was opened elsewhere too (here a table that this list does not know): then it moves
   for (let i = 0; i < 9; i++) { // the pinned one, the two recent ones and six of the tables: each is opened for the first time
     given.recent = ['.' + name(7), '.' + name(6)]
     await page.getByRole('button', { name: 'Refresh the list' }).click()
@@ -508,7 +510,7 @@ test('a double click on a Redis key opens that key only', async ({ page }) => {
   const given: Given = { objects: ['k1', 'k2', 'k3'].map(table), caps: { Editor: 'redis' } }
   await open(page, given)
   const touched: string[] = []
-  await page.route('**/api/state/touch?*', (r) => { const k = r.request().postDataJSON().Item as string; touched.push(k); given.recent = [k, ...(given.recent ?? []).filter((x) => x !== k)]; return r.fulfill({ json: {} }) })
+  await page.route('**/api/state/touch?*', (r) => { const k = r.request().postDataJSON().Item as string; touched.push(k); given.recent = ['.elsewhere', k, ...(given.recent ?? []).filter((x) => x !== k)]; return r.fulfill({ json: {} }) })
   const b = (await item(page, 'k3').boundingBox())!
   await page.mouse.click(b.x + 60, b.y + b.height / 2)
   await expect(item(page, 'k3')).toHaveCount(2)

@@ -11,6 +11,20 @@ export const LAYERS = 'layers' // the id of the element that Lock renders for th
 let open = 0
 export const layersOpen = () => open > 0 // a dialog under an open menu leaves Escape to the menu
 
+// endClick: for a click that takes its list away (a menu, a picker, the start page). Where it was the first of a double click, the second one falls on
+// whatever the page shows there by then, and would press it or select its text: it goes nowhere. Good until the next press that is a first one.
+let ending = false
+export function endClick() {
+  if (ending) return
+  ending = true
+  const types = ['mousedown', 'mouseup', 'click', 'dblclick'] as const
+  const hear = (e: MouseEvent) => {
+    if (e.detail > 1) { e.preventDefault(); e.stopPropagation() }
+    else if (e.type === 'mousedown') { ending = false; for (const t of types) window.removeEventListener(t, hear, true) }
+  }
+  for (const t of types) window.addEventListener(t, hear, true)
+}
+
 export function Layer({ onClose, children }: { onClose: () => void; children: ReactNode }) {
   const close = useRef(onClose); close.current = onClose
   useEffect(() => {
@@ -27,9 +41,10 @@ export function Layer({ onClose, children }: { onClose: () => void; children: Re
     window.addEventListener('resize', off)
     // from the next frame on: the click that opened the menu may have scrolled its half hidden button into view, and that event is still to come
     const later = requestAnimationFrame(() => window.addEventListener('scroll', scroll, true))
-    return () => { open--; lower(); cancelAnimationFrame(later); window.removeEventListener('keydown', key); window.removeEventListener('blur', off); window.removeEventListener('resize', off); window.removeEventListener('scroll', scroll, true) }
+    return () => { if (picked.current) endClick(); open--; lower(); cancelAnimationFrame(later); window.removeEventListener('keydown', key); window.removeEventListener('blur', off); window.removeEventListener('resize', off); window.removeEventListener('scroll', scroll, true) }
   }, [])
   // at() and atPoint() clamp with the width they were given; a CSS-sized menu that came out wider is pulled back inside here
+  const picked = useRef(false) // the last click was on the menu, not beside it
   const box = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     box.current?.querySelectorAll<HTMLElement>('.popover').forEach((el) => {
@@ -38,7 +53,7 @@ export function Layer({ onClose, children }: { onClose: () => void; children: Re
     })
   })
   return createPortal(
-    <div ref={box} className="contents">
+    <div ref={box} className="contents" onClickCapture={(e) => { picked.current = e.target !== e.currentTarget.firstElementChild }}>
       <div className="fixed inset-0 z-[70]" onClick={onClose} onContextMenu={(e) => { e.preventDefault(); onClose() }} aria-hidden />
       {children}
     </div>,

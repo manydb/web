@@ -39,7 +39,7 @@ const KINDS: [string, string][] = [['table', 'Tables'], ['view', 'Views'], ['mat
 
 // a row eases its background in on hover and slides its name a little right; the row of the table the focused tab
 // shows (current) keeps the accent bar and a tint, so the open table is found at a glance
-const SB_ROW = 'mx-1.5 rounded-[5px] font-mono text-small hover:bg-hover focus-visible:bg-hover'
+const SB_ROW = 'select-none mx-1.5 rounded-[5px] font-mono text-small hover:bg-hover focus-visible:bg-hover'
 const SB_OPEN = 'bg-tint hover:bg-tint focus-visible:bg-tint text-ink font-medium'
 
 type Props = {
@@ -100,7 +100,11 @@ export function Sidebar({ open, collapsed, head: top, foot, sid, info, meta, onO
     e.stopPropagation(); e.preventDefault()
     if (o && e.detail === 2) window.dispatchEvent(new CustomEvent('manydb:open', { cancelable: true, detail: { obj: o, newTab: true, second: true } }))
   }
-  const openRow = (o: DbObject) => (e: React.MouseEvent) => { if (e.detail < 2) { opened.current = o; onOpen(o) } } // at once; the second click of a double click is secondClick's
+  const openRow = (o: DbObject) => (e: React.MouseEvent) => { if (e.detail < 2) { opened.current = o; holdRecent(o); onOpen(o) } } // at once; the second click of a double click is secondClick's
+  // Recent takes in what a click opened once the pointer has left the list: moved at once, the rows would slide away under a second click or the
+  // next one. by: what came first before the click, and what was clicked; when something else comes first, it was opened elsewhere and the list is shown as it is.
+  const [held, setHeld] = useState<{ keys: string[]; by: (string | undefined)[] } | null>(null)
+  const holdRecent = (o: DbObject) => setHeld((h) => { const on = h?.by.includes(latest[0]) ? h : { keys: latest, by: [latest[0]] }; return { keys: on.keys, by: [...on.by, recentKey(o)] } })
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [folders, setFolders] = useState<Set<string>>(new Set()) // open Redis key folders
   // sections (Pinned, Recent, each group, each kind) fold like a dropdown; the folded ones are remembered per connection, and a filter opens them all
@@ -143,7 +147,8 @@ export function Sidebar({ open, collapsed, head: top, foot, sid, info, meta, onO
   // An engine without schemas lists everything it has: a name that is missing there was dropped, renamed or belongs to another database.
   const lookup = (k: string) => byKey(k) ?? (info.caps.Schemas && objects.data && k.includes('.') ? { ...refOfKey(k.replace(/ \((package|trigger)\)$/, ''), schemas.data?.schemas ?? []), Kind: / \((package|trigger)\)$/.exec(k)?.[1] ?? 'table', Detail: '' } : more.cut ? { Schema: '', Name: k.replace(/^\./, ''), Kind: 'table', Detail: '' } : undefined) // a cut list may leave it out
   const pinned = (short.data?.pinned ?? []).map(lookup).filter(Boolean) as DbObject[]
-  const recent = (short.data?.recent ?? []).map(lookup).filter(Boolean).slice(0, 8) as DbObject[]
+  const latest = short.data?.recent ?? []
+  const recent = (held?.by.includes(latest[0]) ? held.keys : latest).map(lookup).filter(Boolean).slice(0, 8) as DbObject[]
   const isPinned = (o: ObjRef) => (short.data?.pinned ?? []).includes(keyOf(o))
 
   const admin = async (op: string, ref: ObjRef, opts?: Record<string, string>, refs?: ObjRef[]) => {
@@ -376,7 +381,7 @@ export function Sidebar({ open, collapsed, head: top, foot, sid, info, meta, onO
         )}
       </div>
       {(more.note || more.cut && !filter) && <div className="px-3 py-1.5 border-b border-rule text-caption leading-normal text-edit" role="status">{more.note || <>{more.total === undefined ? `Only the first ${all.length.toLocaleString()} keys` : `${all.length.toLocaleString()} of ${more.total.toLocaleString()} keys`} are listed. The filter searches all of them.</>}</div>}
-      <ObjectTree sid={sid} sort={!!sb.SortColumns} rows={rows} top={filter}>
+      <ObjectTree sid={sid} sort={!!sb.SortColumns} rows={rows} top={filter} onLeave={() => setHeld(null)}>
         {objects.isFetching && <div className="relative h-[2px] -mb-[2px] z-[4] overflow-hidden bg-accent/20 after:absolute after:inset-0 after:w-2/5 after:bg-accent after:animate-slide motion-reduce:after:animate-none motion-reduce:after:w-full motion-reduce:after:opacity-60" role="progressbar" aria-label="Loading objects" />}
         {objects.isLoading && <div className="p-2.5 text-body text-ink-2">Loading objects…</div>}
         {objects.error && <div className="px-3 py-2.5 text-body text-del wrap-anywhere">{objects.error.message} <button className="btn-ghost" onClick={() => objects.refetch()}>Retry</button></div>}
