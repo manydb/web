@@ -134,7 +134,7 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, notify, sho
   const [json, setJson] = useState(false)
   const [sel, setSel] = useState<string | null>(null)
   const [cell, setCell] = useState<CellTarget | null>(null)
-  const [vars, setVars] = useState<{ asked: Params; body: Record<string, unknown>; format?: string; explain?: boolean; refused?: string } | null>(null)
+  const [vars, setVars] = useState<{ asked: Params; body: Record<string, unknown>; format?: string; explain?: boolean; refused?: string; agreed?: boolean } | null>(null)
   const [dlg, setDlg] = useState<'' | 'export' | 'copyas' | 'cellsas' | 'setvalue' | 'sort'>('')
   const [cmenu, setCmenu] = useState<{ x: number; y: number } | null>(null) // the result cell menu
   const [hmenu, setHmenu] = useState<{ x: number; y: number; col: string } | null>(null) // the column header menu
@@ -221,10 +221,12 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, notify, sho
 
   // an editor of this tab begins with `-- sensitive`: what it runs is not written to the history
   const secret = () => views.current.some((v) => v && sensitive(v.state.doc.line(1).text)) || undefined
-  const send = async (body: Record<string, unknown>) => {
+  // agreed: the user has said yes to losing the changes in the results, before a dialog sent the run back here
+  const send = async (body: Record<string, unknown>, agreed = false) => {
     if (running || blocked()) return
-    if (pendingTotal > 0 && !(await confirm('Discard pending changes in the result tabs?', undefined, 'Discard'))) return
-    setPends({}); hist.current = []; undone.current = []
+    if (pendingTotal > 0 && !agreed && !(await confirm('Discard pending changes in the result tabs?', undefined, 'Discard'))) return
+    let gone = false // they go when the new results take the place of the old ones: safe mode, a parameter to fill in or the server may still stop the run
+    const over = () => { if (!gone) { gone = true; setPends({}); hist.current = []; undone.current = [] } }
     // like the terminal: with [editor] query_params off, variables the Variables dialog knows are sent unbound, so say how to bind them
     if (!ed.QueryParams && body.vars === undefined && Object.keys(savedVars[sid] ?? {}).some((k) => new RegExp(`:${k.replace(/\W/g, '')}\\b`).test(String(body.text ?? '')))) notify('Parameters are off: set [editor] query_params = true to bind :name on every run')
     const mine = ctrl.current = new AbortController()
@@ -237,11 +239,11 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, notify, sho
       // a big result streams in, so the first rows show while the rest arrives; small ones keep the one-shot path
       let items: ExecItem[], ranOn: string | undefined = showing(sid)?.database
       const schema = showing(sid)?.schema // the server refuses the run when it is on another one
-      if (limit < 0 || (limit || info.rowLimit || -1) > 1000) items = await runStream(req, mine.signal, keep, (db) => { ranOn = db })
+      if (limit < 0 || (limit || info.rowLimit || -1) > 1000) items = await runStream(req, mine.signal, keep, over, (db) => { ranOn = db })
       else { const r = await api<{ results: ExecItem[]; pinned?: boolean; inTx?: boolean; autoPinned?: boolean; objects?: boolean; database?: string }>('POST', `/sessions/${sid}/exec`, req, mine.signal); txState(r); items = r.results.map(normItem); ranOn = r.database }
       if (!pinnedRef.current) items = items.map((x) => ({ ...x, db: ranOn, schema }))
       const at = items.findIndex((x) => x.error)
-      setResults([...keep, ...items]); setJson(false); setChart(false); setFind(null); setFocusCell(null); setRsort([]); setSel(null); setActive(items.length ? keep.length + Math.max(0, at) : Math.max(0, keep.length - 1))
+      over(); setResults([...keep, ...items]); setJson(false); setChart(false); setFind(null); setFocusCell(null); setRsort([]); setSel(null); setActive(items.length ? keep.length + Math.max(0, at) : Math.max(0, keep.length - 1))
       if (!items.length) setError('Nothing ran. Type a statement first.')
     } catch (e) {
       txLost(e)
@@ -253,7 +255,7 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, notify, sho
         api<{ note: string }>('GET', `/sessions/${sid}/exec/late?run=${encodeURIComponent(run)}`).then((r) => { if (r.note) setError((now) => (now === said ? `${said} ${r.note}` : now)) }, () => {})
       }
       else if (e instanceof ApiError && e.status === 422 && e.body.params) {
-        setVars({ asked: e.body as Params, body })
+        setVars({ asked: e.body as Params, body, agreed: true })
       } else if (e instanceof ApiError && refused) {
         setGate({ body, gate: e.body.gate, statements: e.body.statements ?? [], on: e.body.on, label: e.body.level ?? '', error: password ? e.message : undefined })
       } else setError(e instanceof Error ? e.message : String(e))
@@ -272,10 +274,10 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, notify, sho
     if ((!on || on === document.body || on.disabled) && shown && v?.dom.checkVisibility()) v.focus()
   }, [running])
   // POST .../exec/stream: columns, then rows in batches, then done per statement. A cancel keeps the rows that arrived.
-  const runStream = async (req: Record<string, unknown>, signal: AbortSignal, keep: ExecItem[], ranOn: (db: string) => void) => {
+  const runStream = async (req: Record<string, unknown>, signal: AbortSignal, keep: ExecItem[], over: () => void, ranOn: (db: string) => void) => {
     const items: ExecItem[] = []
     let last = 0
-    const show = (force = false) => { if (force || performance.now() - last > 120) { last = performance.now(); setResults([...keep, ...items.map((x) => ({ ...x }))]) } }
+    const show = (force = false) => { if (force || performance.now() - last > 120) { last = performance.now(); over(); setResults([...keep, ...items.map((x) => ({ ...x }))]) } }
     try {
       await stream('POST', `/sessions/${sid}/exec/stream`, req, (ev, d) => {
         if (ev === 'columns') { items[d.i] = { stmt: d.stmt, label: d.label || undefined, columns: d.columns ?? [], cells: [], affected: 0, hasRows: true, durationMs: 0, truncated: false, editable: false }; if (d.i === 0) { setActive(keep.length); setRsort([]); setSel(null) } show(true) }
@@ -286,7 +288,7 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, notify, sho
           show(true)
         } else if (ev === 'end') { txState(d); troubled(d); if (d.database) ranOn(d.database) }
       }, signal)
-    } catch (e) { show(true); throw e }
+    } catch (e) { if (items.length) show(true); throw e } // refused before anything ran: the results stay
     return items
   }
   useEffect(() => {
@@ -1005,7 +1007,7 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, notify, sho
       <Boundary name="This dialog" note={KEPT} dialog onClose={() => { setVars(null); setExplain(null); setDlg(''); setPlan(null); setHmenu(null); setCmenu(null) }}>
       {vars && <VariablesDialog sid={sid} asked={vars.asked} verb={vars.explain ? 'Explain' : 'Run'} init={vars.explain ? { ...savedVars[sid], ...lastRun(vars.asked)?.vals } : savedVars[sid] ?? {}} format={vars.format ?? String(ed.ParamFormat || 'colon')} onClose={() => { if (vars.refused) notify(vars.refused); setVars(null) }}
         onFormat={(f) => paramsOf(vars.body, f)}
-        onRun={(v, f, asked) => { savedVars[sid] = { ...savedVars[sid], ...v }; rememberRun(sid, asked, v, f); const b = vars.body; setVars(null); const filled = { ...b, vars: v, paramFormat: f }; if (vars.explain) setExplain(filled); else send(filled) }} />}
+        onRun={(v, f, asked) => { savedVars[sid] = { ...savedVars[sid], ...v }; rememberRun(sid, asked, v, f); const b = vars.body; setVars(null); const filled = { ...b, vars: v, paramFormat: f }; if (vars.explain) setExplain(filled); else send(filled, vars.agreed) }} />}
       {explain && <ExplainDialog sid={sid} body={explain} onParams={(e) => { setExplain(null); setVars({ asked: e.body, body: explain, format: explain.paramFormat as string | undefined, explain: true, refused: e.body.refused ? e.message : undefined }) }} onSql={onSql} notify={notify} onClose={() => setExplain(null)} />}
       {dlg === 'export' && cur && <ExportDialog sid={sid} dialect={info.caps.Dialect} notify={notify} onClose={() => setDlg('')} source={{ mode: 'query', text: cur.stmt, columns: [], limit, resultId: cur.resultId, loaded: cur.cells.length, cut: cur.truncated }} />}
       {dlg === 'setvalue' && cur?.table && live.length > 0 && <SetValueDialog sid={sid} schema={cur.table.schema} col={cur.columns[Math.min(colRef.current, ids.length - 1)].name} dialect={info.caps.Dialect} onClose={() => setDlg('')} onPick={(v) => { const c = cur.columns[Math.min(colRef.current, ids.length - 1)].name; setDlg(''); change((p) => live.reduce((q, r) => setEdit(q, r.key, c, v), p)) }} />}
@@ -1029,10 +1031,10 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, notify, sho
       )}
       {gate && (
         <Dialog title="Run these statements?" onClose={closeGate}>
-          <form onSubmit={(e) => { e.preventDefault(); send({ ...gate.body, confirmed: true, password }) }}>
+          <form onSubmit={(e) => { e.preventDefault(); send({ ...gate.body, confirmed: true, password }, true) }}>
           <On sid={sid} text={gate.on && `On ${whereIs(sid, undefined, gate.on)}, the connection of this tab`} />
           <pre><Sql sid={sid} text={gate.statements.join('\n')} /></pre>
-          <GateFields gate={gate.gate} label={gate.label} password={password} setPassword={setPassword} onEnter={() => send({ ...gate.body, confirmed: true, password })} />
+          <GateFields gate={gate.gate} label={gate.label} password={password} setPassword={setPassword} onEnter={() => send({ ...gate.body, confirmed: true, password }, true)} />
           {gate.error && <div className="text-del" style={{ marginTop: 8 }}>{gate.error}</div>}
           <div className={ACTIONS}>
             <button type="button" onClick={closeGate}>Cancel</button>
