@@ -92,7 +92,7 @@ export type Built = { sql: string; write: () => Promise<string>; above: ReactNod
 // [editor] indent and indent_width: what Tab and a new line after a bracket write
 const indents = (indent: string, width: number) => [indentUnit.of(indent === 'tabs' ? '\t' : ' '.repeat(width || 4)), EditorState.tabSize.of(width || 4)]
 
-export function QueryTab({ built, onBuild, sid, info, meta, initial, notify, shown, autorun, fresh, tabKey, saved: savedTo, onText, onCancel, onDirty, onTx, onClose, onSaved, onSql }: { built?: Built; onBuild?: () => void; sid: string; info: SessionInfo; meta: Meta; initial: string; tabKey: string; notify: (m: string) => void; shown?: boolean; autorun?: boolean; fresh?: boolean; saved?: SavedRef; onText?: (t: string) => void; onCancel?: () => void; onDirty?: (dirty: boolean, lost?: number) => void; onTx?: (open: boolean) => void; onClose?: () => void; onSaved?: (q?: SavedRef) => void; onSql?: (text: string) => void }) {
+export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond, onSecond, notify, shown, autorun, fresh, tabKey, saved: savedTo, onText, onCancel, onDirty, onTx, onClose, onSaved, onSql }: { built?: Built; onBuild?: () => void; sid: string; info: SessionInfo; meta: Meta; initial: string; initSecond?: string; onSecond?: (t?: string) => void; tabKey: string; notify: (m: string) => void; shown?: boolean; autorun?: boolean; fresh?: boolean; saved?: SavedRef; onText?: (t: string) => void; onCancel?: () => void; onDirty?: (dirty: boolean, lost?: number) => void; onTx?: (open: boolean) => void; onClose?: () => void; onSaved?: (q?: SavedRef) => void; onSql?: (text: string) => void }) {
   const [vimOn, setVimOn] = useState(() => flag('manydb-vim'))
   const vim = useVim(vimOn, () => { setVimOn(false); notify('The Vim keys could not be loaded, so this editor works without them. Check that manydb is running and switch them on again, or reload the page.') })
   const vimWait = vimOn && !vim // what is typed before the keys are there would land in the text
@@ -218,8 +218,9 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, notify, sho
   const saved = useQuery({ queryKey: ['acqueries'], queryFn: () => api<{ Name: string; SQL: string; Keywords: string[] | null }[]>('GET', '/queries'), gcTime: 0 })
   const colRef = useRef(0)
   const view = useRef<EditorView | null>(null) // the editor that has the focus
-  // split_down: a second editor stacked under the first. shortcut: its text is not saved with the tab, and a run sends the focused editor's text
-  const [second, setSecond] = useState<string | null>(null)
+  // split_down: a second editor stacked under the first. shortcut: a reload brings its text back, auto_save_tabs does not; a run sends the focused editor's text
+  const [second, setSecondState] = useState<string | null>(initSecond ?? null)
+  const setSecond = (t: string | null) => { setSecondState(t); onSecond?.(t ?? undefined) }
   const views = useRef<(EditorView | null)[]>([null, null])
   const [pane, setPane] = useState(0)
   // block_select: a rectangle grown from the cursor with the arrows (or Shift-Alt-arrows at any time)
