@@ -1,7 +1,7 @@
 // Run: node --test tests/pending.test.mjs
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { droppedEdits, emptyPend, goneColumns, pendCount, withoutColumns, pendOf, setEdit, editedMap, leftOver, savedPart, deleteOrder, onNewRows, rowsMoved, toggleDelete, dupVals, wholeRows, insertsBody, planBody, rowsAway, selectedRows, takeStep, discardQuestion } from '../src/utils/pending.ts'
+import { droppedEdits, elements, sameElement, emptyPend, goneColumns, pendCount, withoutColumns, pendOf, setEdit, editedMap, leftOver, savedPart, deleteOrder, onNewRows, rowsMoved, toggleDelete, dupVals, wholeRows, insertsBody, planBody, rowsAway, selectedRows, takeStep, discardQuestion } from '../src/utils/pending.ts'
 
 const cols = [{ name: 'id', pk: true }, { name: 'name' }]
 const cells = [['1', 'a'], ['2', null]]
@@ -173,4 +173,18 @@ test('rowsMoved: a row is its primary key, also after the key itself or its neig
   // deleted, and its key taken by a new row: not the same row
   assert.equal(rowsMoved(cols, old, old, { ...emptyPend(), deletes: new Set(['r1']) })('r1'), undefined)
   assert.equal(rowsMoved(cols, old, old, { ...emptyPend(), edits: { r1: { id: { $: 'default' } } } })('r1'), undefined) // nobody knows its key
+})
+
+test('a staged change stays on an element of a list only while its place holds the same element', () => {
+  const list = (...v) => ({ columns: [{ name: 'index', pk: true }, { name: 'value' }], cells: v.map((x, i) => [String(i), x]) })
+  const was = elements('redis', list('a', 'b', 'c')), now = elements('redis', list('a', 'NEW', 'b', 'c')), k = (i) => `r["${i}"]`
+  assert.deepEqual([0, 1, 2, 3].map((i) => sameElement(was, now, k(i))), [true, false, false, false])
+  assert.equal(sameElement(undefined, now, k(0)), false) // not known what it was made on
+  assert.equal(sameElement(elements('redis', list('••••••')), elements('redis', list('••••••')), k(0)), false)
+  const hidden = elements('redis', { columns: [{ name: 'index', pk: true }], cells: [['0']] })
+  assert.equal(sameElement(hidden, hidden, k(0)), false)
+  const hash = { columns: [{ name: 'field', pk: true }, { name: 'value' }], cells: [['f', '1']] }
+  assert.equal(elements('redis', hash), undefined) // a field is a name, as is the key of a table that has a column called index
+  assert.equal(elements('postgres', list('a')), undefined)
+  assert.equal(sameElement(undefined, undefined, 'r["f"]'), true)
 })

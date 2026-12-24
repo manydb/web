@@ -152,6 +152,18 @@ export function moveSources(ins: Insert[], to: (key: string) => string | undefin
 }
 export const lostSources = (n: number) => `The row behind ${n === 1 ? 'a copy' : `${n} copies`} is no longer loaded: check binary values and numbers in it before you send it`
 
+// The key of a list on Redis is the place of an element (db.PlaceKey in the engine): another client that adds one gives it to another
+// element, and a change must not follow it there. elements has what stands at each place, by row key; undefined where a key is a name.
+export type Elements = Record<string, string>
+const MASKED = '••••••' // db.Masked: it says nothing about what is behind it
+export function elements(dialect: string, res: { columns: Col[]; cells: (string | null)[][] } | undefined): Elements | undefined {
+  if (dialect !== 'redis' || !res?.columns.some((c) => c.pk && c.name === 'index')) return undefined
+  const key = (cells: (string | null)[]) => 'r' + JSON.stringify(res.columns.flatMap((c, i) => (c.pk ? [cells[i] ?? null] : [])))
+  return Object.fromEntries(res.cells.map((cells) => [key(cells), res.columns.some((c) => !c.pk) ? JSON.stringify(cells) : MASKED])) // the value can be a hidden column
+}
+// sameElement: the row k is still the one that the change was made on
+export const sameElement = (was: Elements | undefined, now: Elements | undefined, k: string) => !now || (was?.[k] !== undefined && was[k] === now[k] && !now[k].includes(MASKED))
+
 export const DROP_ROW_EDITS = 'manydb:drop-row-edits' // window event, detail = the table: its tabs drop their unsent row edits, which the user agreed to
 // goneColumns: the columns of p's values that the rows, read again, do not have any more
 export const goneColumns = (p: Pend, columns: string[]): string[] => [...new Set([...Object.values(p.edits), ...p.inserts.map((n) => n.vals)].flatMap(Object.keys))].filter((c) => !columns.includes(c)).sort()
