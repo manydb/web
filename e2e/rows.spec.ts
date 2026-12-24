@@ -1,6 +1,6 @@
 // A result whose rows are read again after a commit, slowly and in another order: what is open on a row stays on that row, and an answer that
 // is not wanted any more changes nothing.
-import { expect, test, type Page, type Route } from '@playwright/test'
+import { expect, test, type Locator, type Page, type Route } from '@playwright/test'
 
 const TABLE = 'late_rows'
 const pane = (page: Page) => page.getByRole('toolbar', { name: 'Query toolbar' }).last()
@@ -117,4 +117,43 @@ test('the rows of an older statement do not replace the result of a newer one', 
   await expect(result(page).getByRole('gridcell', { name: 'Ann', exact: true })).toBeVisible()
   await expect(result(page).getByRole('columnheader', { name: /customer/ })).toBeVisible()
   await expect(result(page).getByRole('gridcell', { name: 'Name 2', exact: true })).toHaveCount(0)
+})
+
+test('what is typed in Row details while a change is being sent is saved to its own row', async ({ page }) => {
+  let answer = () => {}
+  await page.route(/\/apply$/, async (r) => { await new Promise<void>((done) => { answer = done }); await r.continue() })
+  const details = page.getByRole('region', { name: 'Row details' }), field = details.getByRole('textbox', { name: 'Value of v' })
+  const type = async (at: (name: string) => Locator, name: string, v: string) => { await at(name).click(); await details.locator('[data-value]').nth(2).click(); await field.fill(v) }
+  // a result, whose rows come back in another order
+  await edit(page, 'Name 1', 'z1')
+  await result(page).focus(); await page.keyboard.press('Space')
+  await send(page)
+  await type((n) => cellOf(page, n, 1), 'Name 5', 'typed for 5')
+  answer()
+  await expect.poll(() => names(page)).toEqual(['Name 2', 'Name 3', 'Name 4', 'Name 5', 'Name 6', 'Name 1'])
+  await expect(field).toHaveValue('typed for 5')
+  await cellOf(page, 'Name 2', 1).click() // leaves the field
+  await expect(cellOf(page, 'Name 5', 2)).toHaveText('typed for 5')
+  await expect(cellOf(page, 'Name 2', 2)).toHaveText('b2')
+  await send(page)
+  await expect.poll(() => { answer(); return inDatabase(page) }).toMatchObject({ 2: 'b2', 5: 'typed for 5', 6: 'b6' })
+
+  // the table
+  await page.getByRole('button', { name: 'Refresh the list' }).click()
+  await page.getByRole('treeitem', { name: TABLE, exact: true }).last().click()
+  const table = page.getByRole('grid', { name: 'Table data' }), at = (name: string, col = 1) => table.getByRole('row').filter({ has: page.getByRole('gridcell', { name, exact: true }) }).getByRole('gridcell').nth(col)
+  await at('Name 3', 2).dblclick()
+  await page.getByRole('dialog').getByRole('textbox', { name: 'Value of v' }).fill('third')
+  await page.getByRole('dialog').getByRole('button', { name: 'Save', exact: true }).click()
+  await table.focus(); await page.keyboard.press('Space')
+  const staged = page.getByRole('region', { name: 'Staged changes' })
+  await staged.getByRole('button', { name: 'Send changes' }).click()
+  await type((n) => at(n), 'Name 6', 'typed for 6')
+  answer()
+  await expect(page.getByText('Changes sent', { exact: true })).toBeVisible()
+  await expect(field).toHaveValue('typed for 6')
+  await at('Name 4').click()
+  await expect(at('Name 6', 2)).toHaveText('typed for 6')
+  await expect(at('Name 4', 2)).toHaveText('b4')
+  await expect(staged).toContainText('typed for 6')
 })
