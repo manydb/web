@@ -27,7 +27,7 @@ import { ImportDialog } from '../tools/ImportDialog'
 import { PageDialog } from './PageDialog'
 import { pageBefore } from '../../utils/paging'
 import { SetValueDialog } from './SetValueDialog'
-import { DROP_ROW_EDITS, discardQuestion, droppedEdits, dupVals, emptyPend, goneColumns, insertsBody, leftOver, lostSources, moveSources, pendCount, rowsAway, rowsText, savedPart, selectedRows, takeStep, toggleMarks, wholeRows, withoutColumns, type Insert, type Pend, type Step } from '../../utils/pending'
+import { DROP_ROW_EDITS, discardQuestion, droppedEdits, dupVals, elements, emptyPend, goneColumns, insertsBody, leftOver, lostSources, moveSources, pendCount, rowsAway, rowsText, sameElement, savedPart, selectedRows, takeStep, toggleMarks, wholeRows, withoutColumns, type Insert, type Pend, type Step } from '../../utils/pending'
 import { SortDialog } from './SortDialog'
 import { TabMenu } from '../shell/TabMenu'
 import { Tree } from './Tree'
@@ -266,7 +266,7 @@ export function DataTab({ sid, info, meta, obj, notify, active, initFilters, aga
   const stale = rowsQ.isPlaceholderData // the previous page stays on screen while reloading, but its server snapshot may be gone
   const pending = Object.keys(edits).length + deletes.size + inserts.length
   useEffect(() => { onDirty?.(pending > 0 || structDirty, structDirty ? 1 : 0) }, [pending, structDirty]) // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { onHold?.(() => (pending ? { pend: now, filters, sort, offset, limit } : null)) })
+  useEffect(() => { onHold?.(() => (pending ? { pend: now, filters, sort, offset, limit, was: elements(info.caps.Dialect, seen.current) ?? carried?.was } : null)) })
   useEffect(() => () => onDirty?.(false), []) // eslint-disable-line react-hooks/exhaustive-deps
   const clearPending = (left: Pend = emptyPend()) => { hist.current = []; undone.current = []; setPend(left) }
   const dropPending = () => { clearPending(); setSelected(null) }
@@ -338,13 +338,14 @@ export function DataTab({ sid, info, meta, obj, notify, active, initFilters, aga
   const seen = useRef<ResultData | undefined>(undefined)
   useEffect(() => {
     if (!res || stale || seen.current === res) return
-    const first = seen.current === undefined
+    const first = seen.current === undefined, at = elements(info.caps.Dialect, res), was = first ? carried?.was : elements(info.caps.Dialect, seen.current)
     seen.current = res
     if (!first && !keyed.hasKey) { setSelected(null); if (cell && !cell.waiting) { setCell(null); notify(GONE) } } // row numbers: they are other rows now
     if ((first && !carried) || (!Object.keys(edits).length && !deletes.size && !inserts.length)) return
-    const gone = [...Object.keys(edits), ...deletes].filter((k) => !keyed.hasKey || !keyed.byKey.has(k)).length
+    const stays = (k: string) => keyed.byKey.has(k) && sameElement(was, at, k)
+    const gone = [...Object.keys(edits), ...deletes].filter((k) => !keyed.hasKey || !stays(k)).length
     if (!keyed.hasKey) { setEdits({}); setDeletes(new Set()) }
-    else { setEdits((e) => Object.fromEntries(Object.entries(e).filter(([k]) => keyed.byKey.has(k)))); setDeletes((d) => new Set([...d].filter((k) => keyed.byKey.has(k)))) }
+    else { setEdits((e) => Object.fromEntries(Object.entries(e).filter(([k]) => stays(k)))); setDeletes((d) => new Set([...d].filter(stays))) }
     const src = moveSources(inserts, (k) => (keyed.hasKey && keyed.byKey.has(k) ? k : undefined))
     if (src.lost) setInserts(src.inserts)
     const noCol = info.caps.Document ? [] : goneColumns({ edits, deletes, inserts }, [...res.columns.map((c) => c.name), ...hidden, ...(cols.data ?? []).filter((c) => c.Invisible).map((c) => c.Name)]) // a document may just lack the field; a copied row has the hidden and INVISIBLE columns too

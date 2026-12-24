@@ -1,9 +1,9 @@
 // The unsent changes of table tabs on their way to the session a reconnect opens. In memory only: they hold row values.
 import type { FilterSet, Sort } from './api'
-import type { Pend } from './pending'
+import type { Elements, Pend } from './pending'
 
-// Carried is what a table tab needs to show the same page again, the changes being keyed by the primary keys on it.
-export type Carried = { pend: Pend; filters: FilterSet; sort: Sort[]; offset: number; limit: number }
+// Carried is what a table tab needs to show the same page again, the changes being keyed by the primary keys on it. was: see elements.
+export type Carried = { pend: Pend; filters: FilterSet; sort: Sort[]; offset: number; limit: number; was?: Elements }
 
 const held = new Map<string, Carried>()
 let n = 0
