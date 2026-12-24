@@ -29,12 +29,12 @@ export function forget(sid: string) { const o = openSessions(); for (const k in 
 // open tabs of one session, restored after a reload
 export type SavedTabs = { tabs: Record<string, unknown>[]; active: [number, number]; split: boolean; database?: string; place?: string } // database: where the tables of the table tabs are; place: on which server (SessionInfo.place)
 export const loadTabs = (sid: string): SavedTabs | null => asSavedTabs(json<unknown>(sessionStorage, TABS + sid, null))
-// A tab whose first line is `-- sensitive` is never persisted (the documented opt-out; store.Sensitive in the engine is the same rule),
-// and one tab's text is capped at 64 KB.
+// A tab with an editor whose first line is `-- sensitive` is never persisted (the documented opt-out; store.Sensitive in the engine is the same rule),
+// and one editor's text is capped at 64 KB.
 export const MAX_TAB_TEXT = 64 * 1024
 export const sensitive = (text: string): boolean => /^\s*--\s*sensitive\b/i.test(text.split('\n', 1)[0])
-export const persistable = (t: Record<string, unknown>): boolean => typeof t.text !== 'string' || !sensitive(t.text)
-export const capText = (t: Record<string, unknown>): Record<string, unknown> => (typeof t.text === 'string' && t.text.length > MAX_TAB_TEXT ? { ...t, text: t.text.slice(0, MAX_TAB_TEXT) } : t)
+export const persistable = (t: Record<string, unknown>): boolean => ![t.text, t.second].some((x) => typeof x === 'string' && sensitive(x))
+export const capText = (t: Record<string, unknown>): Record<string, unknown> => ({ ...t, ...Object.fromEntries(['text', 'second'].flatMap((k) => { const x = t[k]; return typeof x === 'string' && x.length > MAX_TAB_TEXT ? [[k, x.slice(0, MAX_TAB_TEXT)]] : [] })) })
 // tabsFor leaves out the table and diagram tabs of another database: the session moved on to one while the page was away, and its
 // tables of the same names are other tables. gone is how many it left out.
 export function tabsFor(v: SavedTabs, database: string): { v: SavedTabs; gone: number } {
@@ -70,9 +70,10 @@ export function autosave(conn: string, tabs: OpenTab[], put: (body: { was?: Open
   return p
 }
 // what of the open tabs is saved: with first the first editor, and those that came back from the last time (back) until they are closed
-export function toAutosave(mode: string, tabs: (OpenTab & { back?: boolean })[]): OpenTab[] {
-  const sql = tabs.filter((t) => t.kind === 'sql' && t.text?.trim() && !sensitive(t.text))
-  return (mode === 'first' ? sql.filter((t, i) => i === 0 || t.back) : tabs.filter((t) => t.kind !== 'sql' || sql.includes(t))).map(({ back: _, ...t }) => t)
+// second, the text of a tab's lower editor, is not saved there, but it can ask that the tab is not
+export function toAutosave(mode: string, tabs: (OpenTab & { back?: boolean; second?: string | null })[]): OpenTab[] {
+  const sql = tabs.filter((t) => t.kind === 'sql' && t.text?.trim() && !sensitive(t.text) && !sensitive(t.second ?? ''))
+  return (mode === 'first' ? sql.filter((t, i) => i === 0 || t.back) : tabs.filter((t) => t.kind !== 'sql' || sql.includes(t))).map(({ back: _, second: __, ...t }) => t)
 }
 
 // connection name -> database it was showing, in the order they were opened

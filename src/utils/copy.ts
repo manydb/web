@@ -81,7 +81,7 @@ export function formatRows(fmt: CopyFormat, cols: ResultCol[], rows: Cells, csv:
         : dialect === 'bigquery' ? '`' + id.replace(/\\/g, '\\\\').replace(/`/g, '\\`') + '`'
         : dialect === 'mysql' || dialect === 'mariadb' || dialect === 'clickhouse' ? '`' + id.replace(/`/g, '``') + '`' : '"' + id.replace(/"/g, '""') + '"')
       const bs = dialect === 'mysql' || dialect === 'mariadb' || dialect === 'clickhouse' || dialect === 'snowflake' || dialect === 'bigquery' || dialect === 'influxql' // these read \ as an escape, like db.Bind
-      const lit = (v: string | null) => (v === null ? 'NULL' : "'" + (bs ? v.replace(/\\/g, '\\\\') : v).replace(/'/g, "''") + "'")
+      const lit = (v: string | null) => (v === null ? 'NULL' : (dialect === 'mssql' && /[^\0-\x7f]/.test(v) ? "N'" : "'") + (bs ? v.replace(/\\/g, '\\\\') : v).replace(/'/g, "''") + "'") // without the N, SQL Server reads the text in the database's code page
       const text = (v: string | null) => (dialect === 'bigquery' && v !== null ? "'" + v.replace(/[\\']/g, '\\$&').replace(/\n/g, '\\n').replace(/\r/g, '\\r') + "'" : lit(v)) // '' does not escape a quote there, and a string is one line
       return rows.map((r) => `INSERT INTO ${q(table)} (${names.map(q).join(', ')}) VALUES (${r.map(text).join(', ')});`).join('\n')
     }
@@ -91,3 +91,6 @@ export function formatRows(fmt: CopyFormat, cols: ResultCol[], rows: Cells, csv:
 // a refused write (no permission, no secure context) says what to do instead of the browser's DOM text
 const NO_COPY = 'Could not copy to the clipboard. Select the text and copy it yourself.'
 export const copyText = (t: string) => (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).catch(() => { throw Object.assign(new Error(NO_COPY), { toString: () => NO_COPY }) }) // callers show String(e) or e.message
+
+// copiedColumn is what is said after Copy all column values: how many, and where the rest is when only a part is loaded
+export const copiedColumn = (n: number, column: string, more: string) => `Copied ${more ? 'only the loaded ' : ''}${n.toLocaleString()} value${n === 1 ? '' : 's'} of ${column}${more ? `: ${more}` : ''}`
