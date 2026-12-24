@@ -28,7 +28,8 @@ export function ExportDialog({ sid, dialect, source, onClose, notify }: { sid: s
   const cols = useQuery({ queryKey: ['cols', sid, table ? source.ref : null], enabled: table && dialect === 'oracle', queryFn: () => api<Column[]>('GET', `/sessions/${sid}/object/columns` + (source.mode === 'table' ? qs({ schema: source.ref.Schema, name: source.ref.Name, kind: source.ref.Kind }) : '')), gcTime: 0 })
   const unseen = (cols.data ?? []).filter((c) => c.Invisible).map((c) => c.Name) // SELECT * leaves them out, and so does the file unless asked
   const [nullAs, setNullAs] = useState('')
-  const [header, setHeader] = useState(true)
+  const [headerPick, setHeaderPick] = useState<boolean | null>(null) // null until the user ticks the box: until then the [export] header setting decides
+  const header = headerPick ?? meta?.export?.header ?? true
   const [lineBreak, setLineBreak] = useState('')
   const ext = format + (gzip && !BINARY.has(format) ? '.gz' : '')
   const [name, setName] = useState('')
@@ -73,7 +74,7 @@ export function ExportDialog({ sid, dialect, source, onClose, notify }: { sid: s
       {unseen.length > 0 && !page && <label className={CHECK}><input type="checkbox" checked={invisible} onChange={(e) => setInvisible(e.target.checked)} />Include INVISIBLE columns ({unseen.join(', ')})</label>}
       {format === 'csv' && meta?.csvWarning && <div className={`${HINT} !text-edit`} role="alert">{meta.csvWarning}</div>}
       {format === 'csv' && <>
-        <label className={CHECK}><input type="checkbox" checked={header} onChange={(e) => setHeader(e.target.checked)} />Header row</label>
+        <label className={CHECK}><input type="checkbox" checked={header} onChange={(e) => setHeaderPick(e.target.checked)} />Header row</label>
         <div className={ROW}><label className={LABEL}>NULL as</label><input className="flex-1 min-w-0" aria-label="NULL as" placeholder={meta?.config.csv.NullAs ? `${meta.config.csv.NullAs} (from the settings)` : 'empty (from the settings)'} value={nullAs} onChange={(e) => setNullAs(e.target.value)} /></div>
         <div className={ROW}><label className={LABEL}>Line breaks</label><Select className={FIELD} look="choice" aria-label="Line breaks" value={lineBreak} onChange={setLineBreak} options={[{ value: '', label: 'As in the settings' }, { value: '\n', label: 'LF (Unix)' }, { value: '\r\n', label: 'CRLF (Windows)' }]} /></div>
       </>}

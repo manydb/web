@@ -70,3 +70,12 @@ test('both export dialogs ask for the INVISIBLE columns of Oracle', () => {
   assert.match(several, /structure: structure && format === 'sql', invisible, job: true/)
   assert.match(several, /Dialect === 'oracle' && <label[^\n]*Include INVISIBLE columns, if any/)
 })
+
+test('Header row starts from the [export] header setting', () => {
+  const s = dialog('tools/ExportDialog.tsx')
+  assert.match(s, /const header = headerPick \?\? meta\?\.export\?\.header \?\? true/) // the setting until the user ticks the box
+  assert.doesNotMatch(s, /useState\(true\)/)
+  assert.match(s, /setHeaderPick\(e\.target\.checked\)/)
+  assert.match(dialog('../utils/api.ts'), /export\?: \{ filename: string; header\?: boolean \}/)
+  assert.match(s, /header: format === 'csv' \? header : undefined/)
+})
