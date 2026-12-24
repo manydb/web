@@ -141,7 +141,8 @@ export function formatRows(fmt: CopyFormat, cols: ResultCol[], rows: Cells, csv:
       const bs = dialect === 'mysql' || dialect === 'mariadb' || dialect === 'clickhouse' || dialect === 'snowflake' || dialect === 'bigquery' || dialect === 'influxql' // these read \ as an escape, like db.Bind
       const lit = (v: string | null) => (v === null ? 'NULL' : (dialect === 'mssql' && /[^\0-\x7f]/.test(v) ? "N'" : "'") + (bs ? v.replace(/\\/g, '\\\\') : v).replace(/'/g, "''") + "'") // without the N, SQL Server reads the text in the database's code page
       const text = (v: string | null) => (dialect === 'bigquery' && v !== null ? "'" + v.replace(/[\\']/g, '\\$&').replace(/\n/g, '\\n').replace(/\r/g, '\\r') + "'" : lit(v)) // '' does not escape a quote there, and a string is one line
-      return rows.map((r) => `INSERT INTO ${q(table)} (${names.map(q).join(', ')}) VALUES (${r.map(text).join(', ')});`).join('\n')
+      const set = names.map((_, i) => i).filter((i) => !cols[i].computed), at = set.length ? set : names.map((_, i) => i) // without the columns that an INSERT cannot set, unless there are no others
+      return rows.map((r) => `INSERT INTO ${q(table)} (${at.map((i) => q(names[i])).join(', ')}) VALUES (${at.map((i) => text(r[i])).join(', ')});`).join('\n')
     }
   }
 }
