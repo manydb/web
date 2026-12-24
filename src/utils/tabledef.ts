@@ -118,7 +118,8 @@ export function newDef(schema: string, d: Draft, d0?: Draft): TableDef {
   const deleted = new Set(d.cols.filter((c) => c.gone).map((c) => c.orig))
   for (const f of d.fks.filter((x) => !x.gone)) {
     const v = fkOf(f)
-    if (f.orig !== '' && d0?.fks.find((x) => x.orig === f.orig)?.cols === f.cols && v.Columns.some((c) => deleted.has(c))) continue // a deleted column takes its foreign keys with it
+    const loaded = d0?.fks.some((x) => x.cols === f.cols && x.orig === f.orig && (f.orig !== '' || x.refTable === f.refTable && x.refCols === f.refCols)) // SQLite's keys may have no name
+    if (loaded && v.Columns.some((c) => deleted.has(c))) continue // a deleted column takes its foreign keys with it
     if (!v.Columns.length || !v.RefTable || !v.RefColumns.length) throw new Error('Every foreign key needs columns, a referenced table and referenced columns')
     if (v.Columns.length !== v.RefColumns.length) throw new Error(`Foreign key ${v.Name || v.RefTable}: ${v.Columns.length} column(s) cannot reference ${v.RefColumns.length}`)
     if (v.Columns.some((c) => !names.has(c) && !renamed.has(c))) throw new Error(`Foreign key ${v.Name || v.RefTable} names a column that is not in the table`)
@@ -134,3 +135,55 @@ export const changeCount = (a: Draft, b: Draft) => Number(a.name !== b.name) + (
   return n
 }, 0)
 export const dirty = (a: Draft, b: Draft) => JSON.stringify(a) !== JSON.stringify(b)
+
+// ---- a draft of a table that changed meanwhile ----
+type Row = { orig: string; name: string; gone?: boolean }
+type Kind = 'cols' | 'idx' | 'fks'
+const KINDS: [Kind, string][] = [['cols', 'column'], ['idx', 'index'], ['fks', 'foreign key']]
+// keysOf names the rows of a list by what the server calls them. SQLite's foreign keys have no name: such a row is what it says, and one that is not in was (the table the draft was made on) is the user's own ('')
+function keysOf(l: Row[], was: Row[]): string[] {
+  const unnamed = new Set(was.filter((r) => !r.orig).map((r) => JSON.stringify(r)))
+  return l.map((r) => r.orig || (unnamed.has(JSON.stringify(r)) ? JSON.stringify(r) : ''))
+}
+const called = (r: Row) => r.name || 'without a name'
+
+// changedMeanwhile says what is different between two readings of a table
+export function changedMeanwhile(was: Draft, now: Draft): string[] {
+  const out: string[] = []
+  for (const [k, what] of KINDS) {
+    const a = was[k] as Row[], b = now[k] as Row[], ak = keysOf(a, a), bk = keysOf(b, b)
+    b.forEach((r, i) => { const j = ak.indexOf(bk[i]); if (j < 0) out.push(`${what} ${called(r)} is new`); else if (JSON.stringify(a[j]) !== JSON.stringify(r)) out.push(`${what} ${called(r)} is another one`) })
+    a.forEach((r, i) => { if (!bk.includes(ak[i])) out.push(`${what} ${called(r)} is gone`) })
+  }
+  return out.length ? out : ['its columns have another order']
+}
+
+// carryOver makes the draft d, which was made on was, a draft of the table as it is now: what the user changed is changed there too, and what
+// changed on the server is taken. left names the changes that have no place any more; both those that change what the server changed as well (they win).
+export function carryOver(d: Draft, was: Draft, now: Draft): { d: Draft; left: string[]; both: string[] } {
+  const left: string[] = [], both: string[] = []
+  const list = (k: Kind, what: string): Row[] => {
+    const mine = d[k] as Row[], a = was[k] as Row[], b = now[k] as Row[], mk = keysOf(mine, a), ak = keysOf(a, a), bk = keysOf(b, a)
+    const merged = new Map<string, Row>() // by key: the rows of now, with the user's changes
+    b.forEach((r, i) => {
+      const old = a[ak.indexOf(bk[i])] as Record<string, unknown> | undefined, my = mine[mk.indexOf(bk[i])] as Record<string, unknown> | undefined, key = bk[i] || JSON.stringify(r)
+      if (!old) return void merged.set(key, r)
+      if (!my) return // an unnamed one that the user took out
+      const edits = Object.entries(my).filter(([f, v]) => v !== old[f])
+      if (edits.some(([f, v]) => f !== 'gone' && old[f] !== (r as Record<string, unknown>)[f] && (r as Record<string, unknown>)[f] !== v)) both.push(`${what} ${called(r)}`)
+      merged.set(key, { ...r, ...Object.fromEntries(edits) })
+    })
+    mine.forEach((r, i) => { if (mk[i] && !bk.includes(mk[i]) && !r.gone && JSON.stringify(r) !== JSON.stringify(a[ak.indexOf(mk[i])])) left.push(`${what} ${called(a[ak.indexOf(mk[i])])}`) })
+    // the order of the server, unless the user has moved rows; what the other side does not have goes behind the row it stood behind
+    const added = mine.map((r, i) => ({ r, key: mk[i] || `+${i}` }))
+    for (const x of added) if (x.key[0] === '+' && !mk.includes(x.key)) merged.set(x.key, x.r)
+    const theirs = b.map((r, i) => bk[i] || JSON.stringify(r)), ours = added.map((x) => x.key)
+    const moved = JSON.stringify(ours.filter((x) => ak.includes(x))) !== JSON.stringify(ak.filter((x) => ours.includes(x)))
+    const [order, others] = moved ? [ours, theirs] : [theirs, ours]
+    const out = order.filter((x) => merged.has(x))
+    others.forEach((x, i) => { if (merged.has(x) && !out.includes(x)) out.splice(others.slice(0, i).reduce((at, y) => { const n = out.indexOf(y); return n < 0 ? at : n + 1 }, 0), 0, x) })
+    return out.map((x) => merged.get(x)!)
+  }
+  const [cols, idx, fks] = KINDS.map(([k, what]) => list(k, what))
+  return { d: { name: d.name === was.name ? now.name : d.name, cols: cols as DraftCol[], idx: idx as DraftIdx[], fks: fks as DraftFk[] }, left, both }
+}

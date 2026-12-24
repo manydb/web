@@ -164,6 +164,16 @@ test('a split editor: Save query stores the editor with the cursor, and closing 
   await page.getByRole('dialog').getByRole('textbox').fill('from the lower editor')
   await page.keyboard.press('Enter')
   expect((await saved).postDataJSON()).toMatchObject({ Name: 'from the lower editor', SQL: 'select 2 as lower_two' })
+  // both texts come back with a reload, and closing the tab asks before the second one goes
+  await page.waitForFunction(() => Object.values({ ...sessionStorage }).some((v) => String(v).includes('lower_two')))
+  await page.reload()
+  await expect(page.getByText('upper_one')).toBeVisible()
+  await expect(page.getByText('lower_two')).toBeVisible()
+  const close = page.getByRole('button', { name: /^Close Query/ }).last(), gone = page.getByRole('dialog', { name: /^Close Query/ })
+  await close.click()
+  await expect(gone).toContainText('The text of its second editor will be lost.')
+  await gone.getByRole('button', { name: 'Cancel' }).click()
+  await expect(page.getByText('lower_two')).toBeVisible()
   await split.click()
   await page.getByRole('dialog', { name: 'Close the lower editor?' }).getByRole('button', { name: 'Cancel' }).click()
   await expect(page.getByText('lower_two')).toBeVisible()
@@ -171,6 +181,8 @@ test('a split editor: Save query stores the editor with the cursor, and closing 
   await page.getByRole('dialog', { name: 'Close the lower editor?' }).getByRole('button', { name: 'Close editor' }).click()
   await expect(page.getByText('lower_two')).toHaveCount(0)
   await expect(page.getByText('upper_one')).toBeVisible()
+  await close.click() // one editor: closes as before
+  await expect(page.getByText('upper_one')).toHaveCount(0)
 })
 
 test.describe('browsing', () => {

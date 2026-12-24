@@ -27,12 +27,16 @@ const pretty = (t: string) => {
 type Props = { col: string; value: string | null; readOnly?: boolean; note?: string; onDone: (v: Val | undefined, move?: 1 | -1) => void; imagePreview?: boolean; decodeSpatial?: boolean }
 
 // CellEditor opens one cell. A large value shows its start, size and type (LargeValue), and all of it only when it is asked for.
-export function CellEditor(p: Props) {
+// The value may change under it, when the rows are read again: the new one shows while nothing was typed; after that the editor stays as it is.
+export function CellEditor(given: Props) {
+  const touched = useRef(false), [at, setAt] = useState({ value: given.value, n: 0 })
+  if (at.value !== given.value && !touched.current) setAt({ value: given.value, n: at.n + 1 })
+  const p = { ...given, value: at.value }
   const [all, setAll] = useState(false)
   const [file, setFile] = useState<string | null>(null) // the value of a large file loaded into a cell with a small one
   const large = isLarge(p.value)
-  if (file !== null || (large && !all)) return <LargeValue {...p} loaded={file} onAll={large && p.value!.length <= CELL_FULL ? () => setAll(true) : undefined} />
-  return <Editor {...p} large={large} onLarge={setFile} />
+  if (file !== null || (large && !all)) return <LargeValue key={at.n} {...p} touched={touched} loaded={file} onAll={large && p.value!.length <= CELL_FULL ? () => setAll(true) : undefined} />
+  return <Editor key={at.n} {...p} touched={touched} large={large} onLarge={setFile} />
 }
 
 // Editor is the popover for one cell: long text and JSON documents do not fit in a grid cell.
@@ -40,7 +44,7 @@ export function CellEditor(p: Props) {
 // Text / Hex switches the view (hex is editable); binary bytes show as UTF-8 text, read-only.
 // move: the Tab key saved the cell and wants the editor on the next (1) or previous (-1) cell
 // large: a large value of which all was asked for
-function Editor({ col, value, readOnly, note, onDone, imagePreview = true, decodeSpatial = true, large, onLarge }: Props & { large: boolean; onLarge: (v: string) => void }) {
+function Editor({ col, value, readOnly, note, onDone, imagePreview = true, decodeSpatial = true, large, onLarge, touched }: Props & { large: boolean; touched: { current: boolean }; onLarge: (v: string) => void }) {
   const [imgBad, setImgBad] = useState(false) // the bytes look like an image (magic number) but the browser cannot decode them
   const [forceBin, setForceBin] = useState(false) // a binary file was loaded into a cell that held text
   const origBin = useMemo(() => isBinCell(value), [value]), bin = origBin || forceBin
@@ -68,6 +72,7 @@ function Editor({ col, value, readOnly, note, onDone, imagePreview = true, decod
   const hexBytes = useMemo(() => bytesOfHex(hex), [hex])
   const badHex = mode !== 'hex' ? '' : !hexBytes ? 'Hex needs pairs of 0-9 a-f.' : !bin && textOf(hexBytes) === null ? 'These bytes are not UTF-8 text, and this cell holds text.' : ''
   const hexDirty = hex !== origHex || forceBin
+  touched.current = hexDirty || typed !== start
   // invalid sequences become U+FFFD. Of a large value only the start is read: laying out megabytes of what is no text takes minutes
   const decoded = (b: Uint8Array) => new TextDecoder().decode(large ? b.subarray(0, START) : b)
   const minify = (t: string) => reformat(t, 0) ?? t

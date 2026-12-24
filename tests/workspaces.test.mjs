@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 const store = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) } }
 globalThis.sessionStorage = store()
 globalThis.localStorage = store()
-const { autosave, autosaved, noteAutosaved, toAutosave, openSessions, loadTabs, lastWorkspaces, remember, renameConnection, dropConnection, tabsFor } = await import('../src/utils/workspaces.ts')
+const { autosave, autosaved, noteAutosaved, toAutosave, openSessions, loadTabs, lastWorkspaces, remember, renameConnection, dropConnection, saveTabs, tabsFor } = await import('../src/utils/workspaces.ts')
 
 test('P2-29: valid JSON of the wrong shape reads like nothing stored', () => {
   for (const bad of ['5', '[]', '"x"', 'true']) {
@@ -80,4 +80,12 @@ test('auto_save_tabs = first keeps the editors that came back until they are clo
   const tabs = [{ kind: 'table', name: 't' }, { kind: 'sql', text: ' ' }, { kind: 'sql', text: " -- Sensitive: keep out\nselect 'pw'" }, { kind: 'sql', text: 'a' }, { kind: 'sql', text: 'b' }, { kind: 'sql', text: 'c', back: true }]
   assert.deepEqual(toAutosave('first', tabs).map((t) => t.text), ['a', 'c'])
   assert.deepEqual(toAutosave('all', tabs), [{ kind: 'table', name: 't' }, { kind: 'sql', text: 'a' }, { kind: 'sql', text: 'b' }, { kind: 'sql', text: 'c' }])
+})
+
+test('the text of a second editor comes back with the tab, unless one of the two asks not to be kept', () => {
+  const tab = (text, second) => ({ kind: 'query', text, second })
+  saveTabs('s9', { tabs: [tab('a', 'b'), tab('a', '-- sensitive\nb'), tab('a', 'x'.repeat(70000)), tab('a')], active: [0, 0], split: false })
+  assert.deepEqual(loadTabs('s9').tabs.map((t) => t.second?.length), [1, 65536, undefined])
+  const sql = { kind: 'sql', text: 'a' }
+  assert.deepEqual(toAutosave('all', [{ ...sql, second: 'b' }, { ...sql, second: '-- sensitive' }]), [sql])
 })
