@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { expect, test, type Page } from '@playwright/test'
 
 // The parts of the app that are loaded when they are first needed (src/components/parts.tsx).
@@ -15,6 +16,9 @@ function scripts(page: Page) {
   page.on('request', (r) => { const m = /\/assets\/(.+)-[\w-]{8}\.js$/.exec(new URL(r.url()).pathname); if (m) names.push(m[1]) })
   return names
 }
+// later are the parts that parts.tsx loads when they are first needed. The build gives files of their own to other modules as well, as it sees
+// fit (QueryTab, ImportDialog): the workspace imports those directly and always loads them, so they are none of these.
+const later = [...readFileSync(new URL('../src/components/parts.tsx', import.meta.url), 'utf8').matchAll(/import\('[^']*\/(\w+)'\)/g)].map((m) => m[1]).filter((n) => n !== 'Workspace')
 const file = (part: string) => new RegExp(`/assets/${part}-[\\w-]{8}\\.js$`)
 
 async function connect(page: Page) {
@@ -39,7 +43,8 @@ test('the connections page and a query tab load without the parts they do not us
   await expect(page.getByText('4 connections')).toBeVisible()
   await page.waitForLoadState('networkidle')
   expect(asked[0]).toBe('index') // the workspace and the editor follow once the list is there (start.spec.ts), nothing else does
-  expect(asked.filter((n) => /Tab$|Dialog$|^(Chart|vimkeys|SqlViewer|LongText)$/.test(n) && n !== 'ImportDialog')).toEqual([]) // ImportDialog: the workspace imports it directly
+  expect(later.length).toBeGreaterThan(15)
+  expect(asked.filter((n) => [...later, 'vimkeys'].includes(n))).toEqual([])
 
   await connect(page)
   await newQuery(page)
