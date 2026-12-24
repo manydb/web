@@ -26,7 +26,7 @@ export function FilterBar({ sid, obj, value, columns, operators, onApply, onExpo
   const showSql = async () => {
     const wanted = asked.current.start()
     let is: { text: string; err?: boolean }
-    try { is = ({ text: (await api<{ where: string }>('POST', `/sessions/${sid}/filters/sql`, { Ref: obj, Filters: cleaned() })).where }) } catch (e) { is = { text: e instanceof Error ? e.message : String(e), err: true } }
+    try { is = { text: (await api<{ where: string }>('POST', `/sessions/${sid}/filters/sql`, { Ref: obj, Filters: cleaned() })).where } } catch (e) { is = { text: e instanceof Error ? e.message : String(e), err: true } }
     if (wanted()) setSql(is)
   }
   // the applied filters changed, here or elsewhere (quick filter, a saved view): show them. The inputs stay, so Enter keeps the focus in the bar

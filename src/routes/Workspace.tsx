@@ -516,7 +516,7 @@ export function Workspace({ sid, target }: { sid: string; target?: Target }) {
     setActives(([a, b]) => [rest.some((x) => x.id === a) ? a : rest.filter((x) => x.pane === 0).at(-1)?.id ?? 0, rest.some((x) => x.id === b) ? b : rest.filter((x) => x.pane === 1).at(-1)?.id ?? 0])
     if (!rest.some((x) => x.pane === 1)) { setSplit(false); setFocus(0) }
   }
-  const closeWhere = async (keep: (t: Tab) => boolean) => { if (await okToDrop(tabs.filter((t) => !keep(t)))) { goPane.current = true; keepTabs(keep) } }
+  const closeWhere = async (keep: (t: Tab) => boolean) => { const out = tabs.filter((t) => !keep(t)), ids = new Set(out.map((t) => t.id)); if (await okToDrop(out)) { goPane.current = true; keepTabs((t) => !ids.has(t.id)) } } // those it asked about, and none that came since
   // A plan that deleted or renamed objects was applied (Plan.then). The tabs of what is gone close without a question (askEdits asked before it was sent): their table is
   // not there any more, so neither is anything to send to it. The answer is what the toast adds to "Changes sent".
   const goneWith = (then: Plan['then']) => (t: Tab) => !!then && t.kind === 'table' && (then.droppedSchema !== undefined ? t.obj.Schema === then.droppedSchema : !!then.dropped?.some((o) => sameRef(o, t.obj)))
