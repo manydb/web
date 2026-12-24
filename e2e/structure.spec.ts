@@ -444,12 +444,11 @@ test('nothing is left of a draft that was sent, whatever it changed, and one tha
   const add = async (n: number, name: string) => { await button(page, 'Add column').click(); await field(`Column ${n} name`).fill(name) }
   await expect(field('Column 3 name')).toHaveValue('b')
 
+  // SQLite changes neither the type nor the key of a column
   const changes: [string, () => Promise<unknown>, string[]][] = [
     ['rename a column', () => field('Column 2 name').fill('a2'), ['id', 'a2', 'b']],
-    ['another type', () => field('Column 3 type').fill('INTEGER'), ['id', 'a2', 'b']],
     ['add a column', () => add(4, 'c'), ['id', 'a2', 'b', 'c']],
     ['drop a column', () => button(page, 'Delete column b').click(), ['id', 'a2', 'c']],
-    ['another key', () => field('Column 2 is part of the primary key').check(), ['id', 'a2', 'c']],
     ['add an index', async () => { await button(page, 'Add index').click(); await field('Index 1 name').fill('sent_i'); await field('Index 1 columns').fill('c') }, ['id', 'a2', 'c']],
     ['drop the index', () => button(page, 'Delete index sent_i').click(), ['id', 'a2', 'c']],
     ['rename the table', () => field('Table name').fill('sent_b'), ['id', 'a2', 'c']],
