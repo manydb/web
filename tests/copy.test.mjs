@@ -55,6 +55,16 @@ test('the terminal copies the same text for the same cells, and a whole column k
   for (const c of [0, 1, 2]) assert.deepEqual(parseTabs(columnText(4, c, (r) => cells[r][c])), cells.slice(0, 4).map((r) => [r[c]]))
 })
 
+test('engine#926: INSERT Statement keeps text that is in no code page on SQL Server', () => { // TestLiteralKeepsUnicode in internal/db has the same cases
+  const insert = (dialect, v) => formatRows('INSERT Statement', [{ name: 'name' }], [[v]], {}, dialect, 't').replace(/^.* VALUES \((.*)\);$/, '$1')
+  for (const [v, mssql, other] of [
+    ['Ünï 日本語 🙂', "N'Ünï 日本語 🙂'", "'Ünï 日本語 🙂'"], ['日本 €', "N'日本 €'", "'日本 €'"], ["it's é", "N'it''s é'", "'it''s é'"], ["it's", "'it''s'", "'it''s'"], ['', "''", "''"], [null, 'NULL', 'NULL'],
+  ]) {
+    assert.equal(insert('mssql', v), mssql)
+    for (const d of ['postgres', 'mysql', 'oracle', 'sqlite']) assert.equal(insert(d, v), other)
+  }
+})
+
 test('CSV follows null_as and decimal, as the export does (the terminal has the same cases in internal/ui/clipboard_test.go)', () => {
   const cols = [{ name: 'n', type: 'numeric(10,2)' }, { name: 'f', type: 'double precision' }, { name: 's', type: 'text' }, { name: 'x', type: 'text' }], rows = [['-29.50', '1.25', '1.5', null]]
   const csv = (c) => formatRows('CSV', cols, rows, c, 'postgres'), own = { Delimiter: ';', Decimal: ',', NullAs: 'NUL' }
