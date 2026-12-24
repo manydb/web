@@ -360,7 +360,8 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
   }
   const foldStatement = async () => {
     const v = view.current; if (!v) return
-    const rs = await stmtRanges(v), head = v.state.selection.main.head
+    const doc = v.state.doc, rs = await stmtRanges(v), head = v.state.selection.main.head
+    if (!v.state.doc.eq(doc)) return
     const r = rs.find((x) => head >= v.state.doc.lineAt(x.from).from && head <= x.to)
     if (!r || r.from >= r.to) { notify('No multi-line statement here to fold'); return }
     const was = (() => { let f = false; foldedRanges(v.state).between(r.from, r.from, (a) => { f = a === r.from }); return f })()
@@ -369,7 +370,8 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
   }
   const restoreFolds = async (v: EditorView) => {
     try {
-      const [idx, rs] = await Promise.all([api<number[]>('GET', '/state/folds' + foldKeyQ), stmtRanges(v)])
+      const doc = v.state.doc, [idx, rs] = await Promise.all([api<number[]>('GET', '/state/folds' + foldKeyQ), stmtRanges(v)])
+      if (!v.state.doc.eq(doc)) return // typed in already: the places are other ones
       const hashes = loadHashes(tabKey)
       const want = hashes ? foldedIndexes(hashes, rs.map((x) => x.text)) : idx
       const effects = want.flatMap((k) => rs[k] && rs[k].from < rs[k].to ? [foldEffect.of({ from: rs[k].from, to: rs[k].to })] : [])
@@ -383,7 +385,7 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
     foldTimer.current = setTimeout(async () => {
       const v = views.current[0]
       if (!v || (!foldedRanges(v.state).size && !loadHashes(tabKey)?.length)) return
-      try { saveFolds(v, await stmtRanges(v)) } catch { /* a convenience */ }
+      try { const doc = v.state.doc, rs = await stmtRanges(v); if (v.state.doc.eq(doc)) saveFolds(v, rs) } catch { /* a convenience */ }
     }, 1200)
   }
   useEffect(() => () => clearTimeout(foldTimer.current), [])
@@ -501,9 +503,11 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
   const reformat = async (mode: 'beautify' | 'uglify') => {
     const v = view.current; if (!v) return
     if (info.caps.Editor !== 'sql') return notify('beautify works on SQL editors only') // JavaScript and Redis commands: another case or blank is another statement
+    const doc = v.state.doc
     try {
       const { from, to } = await stmtTarget(v)
       const r = await api<{ text: string }>('POST', '/format', { text: v.state.sliceDoc(from, to), mode, dialect: info.caps.Dialect, session: sid, IndentType: ed.IndentType })
+      if (!v.state.doc.eq(doc)) return notify('The text was changed meanwhile, so it was left as it is. Try once more') // the place of the answer is another one now
       v.dispatch({ changes: { from, to, insert: r.text } })
     } catch (e) { notify(e instanceof Error ? e.message : String(e)) }
   }

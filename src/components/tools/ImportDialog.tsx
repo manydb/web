@@ -87,6 +87,7 @@ export function ImportDialog({ sid, table: ref, file: dropped, onClose, before, 
   }
   useEffect(() => {
     if (!file) return
+    let here = true // the preview is of this file with these options: the answer for an earlier one is not shown under this name
     const t = setTimeout(async () => {
       try {
         let body: Blob = file
@@ -95,10 +96,10 @@ export function ImportDialog({ sid, table: ref, file: dropped, onClose, before, 
           body = /^utf-?16/i.test(encoding) ? head : head.slice(0, previewLength(new Uint8Array(await head.arrayBuffer())))
         }
         const p = await api<Preview>('POST', `${base}/import/preview`, upload({ source, header, delimiter, encoding, null_as: nullAs || undefined, empty_is_null: emptyNull, keep_formula_quote: keepQuote }, body))
-        if (!otherDelimiter(p)) { setPrev(p); setErr('') }
-      } catch (e) { if (!otherDelimiter(e instanceof ApiError ? e.body : null)) { setPrev(null); setErr(msg(e)) } }
+        if (here && !otherDelimiter(p)) { setPrev(p); setErr('') }
+      } catch (e) { if (here && !otherDelimiter(e instanceof ApiError ? e.body : null)) { setPrev(null); setErr(msg(e)) } }
     }, 250)
-    return () => clearTimeout(t)
+    return () => { here = false; clearTimeout(t) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [file, source, header, delimiter, encoding, nullAs, emptyNull, keepQuote, create, cols.data])
   const to = create ? 'new' : 'old', picked = picks[to] ?? {}

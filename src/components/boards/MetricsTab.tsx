@@ -105,7 +105,7 @@ export function MetricsTab({ sid, info, shown, notify }: { sid: string; info: Se
     const mine = board.name, last = optRuns.current.start(), o: Record<string, string[]> = {}
     if (!runSid) return
     for (const p of board.panels) if (p.Kind === 'dropdown' && !p.options?.length && p.Query) {
-      try { const r = await api<{ options: string[]; truncated?: boolean }>('GET', `/sessions/${runSid}/boards/${encodeURIComponent(mine)}/options?panel=${encodeURIComponent(p.Title)}`); o[p.Title] = r.options ?? []; if (r.truncated) notify(`${p.Title}: only the first ${r.options.length} options are listed`) } catch (e) { setErr(msg(e)) }
+      try { const r = await api<{ options: string[]; truncated?: boolean }>('GET', `/sessions/${runSid}/boards/${encodeURIComponent(mine)}/options?panel=${encodeURIComponent(p.Title)}`); o[p.Title] = r.options ?? []; if (r.truncated) notify(`${p.Title}: only the first ${r.options.length} options are listed`) } catch (e) { if (last() && curBoard.current === mine) setErr(msg(e)) }
     }
     if (last() && curBoard.current === mine) setOpts(o)
   }

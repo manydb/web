@@ -24,7 +24,7 @@ export function VariablesDialog({ sid, asked, verb, init, initTypes, format: fir
   const want = useRef(first_fmt) // the newest format asked for: a slower answer for an older pick is dropped
   const pick = async (f: string) => {
     setFormat(f); setErr(''); want.current = f
-    try { const p = await onFormat(f); if (want.current !== f) return; setOf(p); setVals((v) => Object.fromEntries(p.params.map((x) => [x, v[x] ?? init[x] ?? '']))) } catch (e) { setErr(msg(e)) }
+    try { const p = await onFormat(f); if (want.current !== f) return; setOf(p); setVals((v) => Object.fromEntries(p.params.map((x) => [x, v[x] ?? init[x] ?? '']))) } catch (e) { if (want.current === f) setErr(msg(e)) }
   }
   const names = of.params
   const field = (n: string) => <div key={n} className={ROW}><label className={`${LABEL} font-mono text-small truncate`} title={n}>{n}</label><input autoFocus={n === names[0]} className={FIELD} aria-label={n} value={vals[n] ?? ''} onChange={(e) => setVals({ ...vals, [n]: e.target.value })} />

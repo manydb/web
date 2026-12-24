@@ -52,8 +52,13 @@ export function BuilderTab({ sid, info, meta, tabKey, first, initial, onQuery, s
   }
   const add = async (ref: ObjRef) => {
     try {
-      const r = await api<Info>('POST', `/sessions/${sid}/builder/tables`, { query: { ...emptyQuery(), tables: now.current.tables }, add: ref })
-      setQ((c) => ({ ...c, tables: r.query.tables }))
+      for (;;) { // the answer is the whole list: when a table was added or removed meanwhile it is asked for again
+        const was = now.current.tables
+        const r = await api<Info>('POST', `/sessions/${sid}/builder/tables`, { query: { ...emptyQuery(), tables: was }, add: ref })
+        if (now.current.tables !== was) continue
+        now.current = { ...now.current, tables: r.query.tables }
+        return setQ((c) => ({ ...c, tables: r.query.tables }))
+      }
     } catch (e) { notify(msg(e)) }
   }
   const begun = useRef(false)

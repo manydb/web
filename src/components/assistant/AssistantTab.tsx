@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { api, stream, type Chat, type ChatSummary, type Meta } from '../../utils/api'
 import { copyText } from '../../utils/copy'
+import { latest } from '../../utils/latest'
 import { confirm } from '../shell/Dialogs'
 import { chatTitle } from '../../utils/chats'
 import { Select } from '../shell/Select'
@@ -31,7 +32,8 @@ export function AssistantTab({ sid, onRun, notify, first }: { sid: string; onRun
   const [provider, setProvider] = useState('') // "" = the default provider; the others are [ai.providers.<name>]
   const [model, setModelState] = useState(() => { try { return localStorage.getItem('manydb-ai-model') ?? '' } catch { return '' } })
   const setModel = (m: string) => { setModelState(m); try { localStorage.setItem('manydb-ai-model', m) } catch { /* private mode */ } }
-  const loadModels = async () => { try { setModels((await api<{ models: string[] }>('GET', '/assistant/models' + (provider ? `?provider=${encodeURIComponent(provider)}` : ''))).models) } catch (e) { setErr(msg(e)) } }
+  const providerNow = useRef(provider); providerNow.current = provider
+  const loadModels = async () => { try { const { models } = await api<{ models: string[] }>('GET', '/assistant/models' + (provider ? `?provider=${encodeURIComponent(provider)}` : '')); if (providerNow.current === provider) setModels(models) } catch (e) { if (providerNow.current === provider) setErr(msg(e)) } }
   const pick = (v: string) => { setProvider(v); setModels([]); setModel('') } // a model name belongs to its provider
   const ctrl = useRef<AbortController | null>(null)
   const [draft, setDraft] = useState('') // the part of the answer that has arrived
@@ -42,22 +44,30 @@ export function AssistantTab({ sid, onRun, notify, first }: { sid: string; onRun
   const [hist, setHist] = useState(first === 'assistant_history') // the history drawer; a new chat and a cleared one are what a new tab is
   const chatBase = `/sessions/${sid}/chats`
   // the whole chat is saved after every exchange; the server keeps it under the connection, shared with the terminal
-  const save = async (list: Msg[], id = chatId) => {
+  // talk is the chat on screen. Its saves go one after the other and to its own number, which the server gives with the first one: by then
+  // another chat may be on screen, and must not be written over it
+  const talk = useRef<{ id: string; saving: Promise<void> }>({ id: '', saving: Promise.resolve() })
+  const show = (id: string) => { talk.current = { id, saving: Promise.resolve() }; opens.current.start(); setChatId(id) }
+  const opens = useRef(latest())
+  const save = (list: Msg[], of: typeof talk.current) => { of.saving = of.saving.then(() => saveNow(list, of)) }
+  const saveNow = async (list: Msg[], of: typeof talk.current) => {
     if (!list.length) return
     try {
-      let at = id
-      if (!at) { at = (await api<Chat>('POST', chatBase)).ID; setChatId(at) }
+      if (!of.id) { of.id = (await api<Chat>('POST', chatBase)).ID; if (talk.current === of) setChatId(of.id) }
+      const at = of.id
       const now = new Date().toISOString()
       await api('PUT', `${chatBase}/${encodeURIComponent(at)}`, { ID: at, Title: chatTitle(list), Updated: now, Messages: list.map((m) => ({ Role: m.role, Content: m.content, At: now })) })
     } catch (e) { setErr('The chat could not be saved: ' + msg(e)) }
   }
-  const newChat = () => { ctrl.current?.abort(); ctrl.current = null; setMsgs([]); setChatId(''); setErr(''); setText('') }
+  const newChat = () => { ctrl.current?.abort(); ctrl.current = null; setMsgs([]); show(''); setErr(''); setText('') }
   const clearChat = () => { ctrl.current?.abort(); ctrl.current = null; setMsgs([]); setErr(''); if (chatId) api('PUT', `${chatBase}/${encodeURIComponent(chatId)}`, { ID: chatId, Title: '', Messages: [] }).catch(() => {}) }
   const open = async (id: string) => {
+    const wanted = opens.current.start() // until another chat is opened or begun, or a question is asked in this one
     try {
       const c = await api<Chat>('GET', `${chatBase}/${encodeURIComponent(id)}`)
-      ctrl.current?.abort(); ctrl.current = null; setMsgs((c.Messages ?? []).map((m) => ({ role: m.Role === 'user' ? 'user' : 'assistant', content: m.Content, blocks: m.blocks }))); setChatId(c.ID); setHist(false); setErr('')
-    } catch (e) { setErr(msg(e)) }
+      if (!wanted()) return
+      ctrl.current?.abort(); ctrl.current = null; setMsgs((c.Messages ?? []).map((m) => ({ role: m.Role === 'user' ? 'user' : 'assistant', content: m.Content, blocks: m.blocks }))); show(c.ID); setHist(false); setErr('')
+    } catch (e) { if (wanted()) setErr(msg(e)) }
   }
   // the keymap's assistant_* actions, answered only by the tab that is on screen
   const acts = useRef({ newChat, clearChat, openHist: () => setHist(true) }); acts.current = { newChat, clearChat, openHist: () => setHist(true) }
@@ -81,9 +91,10 @@ export function AssistantTab({ sid, onRun, notify, first }: { sid: string; onRun
   const resend = (i: number) => { if (!busy) chat(msgs.slice(0, i + 1)) }
   const chat = async (next: Msg[]) => {
     setMsgs(next); setBusy(true); setErr(''); setDraft('')
+    const of = talk.current; opens.current.start()
     const mine = ctrl.current = new AbortController()
     let got = '', done: { reply: string; blocks: Block[]; error?: string } | undefined
-    const keep = (content: string, blocks?: Block[]) => { const all: Msg[] = [...next, { role: 'assistant', content, blocks }]; setMsgs(all); save(all) }
+    const keep = (content: string, blocks?: Block[]) => { const all: Msg[] = [...next, { role: 'assistant', content, blocks }]; setMsgs(all); save(all, of) }
     try {
       await stream('POST', `/sessions/${sid}/assistant/stream`, { messages: next.map(({ role, content }) => ({ role, content })), model: model || undefined, provider: provider || undefined }, (name, data) => {
         if (ctrl.current !== mine) return
@@ -158,11 +169,12 @@ export function AssistantTab({ sid, onRun, notify, first }: { sid: string; onRun
 function ChatHistory({ base, current, onOpen, onClose, onDeleted }: { base: string; current: string; onOpen: (id: string) => void; onClose: () => void; onDeleted: (id: string) => void }) {
   const [q, setQ] = useState(''), [list, setList] = useState<ChatSummary[] | null>(null), [err, setErr] = useState('')
   useEffect(() => {
+    let here = true // the answer to what was typed before does not replace the list
     const t = setTimeout(() => {
       api<ChatSummary[] | { chats: ChatSummary[] }>('GET', base + (q.trim() ? `?q=${encodeURIComponent(q.trim())}` : ''))
-        .then((r) => { setList((Array.isArray(r) ? r : r.chats) ?? []); setErr('') }, (e) => setErr(msg(e)))
+        .then((r) => { if (here) { setList((Array.isArray(r) ? r : r.chats) ?? []); setErr('') } }, (e) => { if (here) setErr(msg(e)) })
     }, 200)
-    return () => clearTimeout(t)
+    return () => { here = false; clearTimeout(t) }
   }, [q, base])
   const del = async (c: ChatSummary) => {
     if (!(await confirm(`Delete the chat "${c.Title || 'untitled'}"?`, undefined, 'Delete'))) return

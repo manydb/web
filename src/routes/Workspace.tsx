@@ -494,10 +494,10 @@ export function Workspace({ sid, target }: { sid: string; target?: Target }) {
   const close = async (id: number) => {
     const t = tabs.find((x) => x.id === id); if (!t) return
     if (!(await okToDrop([t]))) return
-    const rest = tabs.filter((x) => x.id !== id)
+    const rest = tabsNow.current.filter((x) => x.id !== id) // a tab may have been opened while it asked
     goPane.current = true
     setTabs(rest)
-    if (actives[t.pane] === id) setActive(t.pane, rest.filter((x) => x.pane === t.pane).at(-1)?.id ?? 0)
+    if (activesNow.current[t.pane] === id) setActive(t.pane, rest.filter((x) => x.pane === t.pane).at(-1)?.id ?? 0)
   }
   // A tab whose component failed: React has dropped its state, so what the workspace knows of it goes into the tab, for Try again to start
   // from. A statement or a question that ran when the tab opened does not run a second time.
@@ -513,12 +513,12 @@ export function Workspace({ sid, target }: { sid: string; target?: Target }) {
     setPlan(null); setTool(''); setPublishing(null); setNotebook(null); setFake(null); setHelp(false)
   }
   const keepTabs = (keep: (t: Tab) => boolean) => {
-    const rest = tabs.filter(keep)
+    const rest = tabsNow.current.filter(keep)
     setTabs(rest)
     setActives(([a, b]) => [rest.some((x) => x.id === a) ? a : rest.filter((x) => x.pane === 0).at(-1)?.id ?? 0, rest.some((x) => x.id === b) ? b : rest.filter((x) => x.pane === 1).at(-1)?.id ?? 0])
     if (!rest.some((x) => x.pane === 1)) { setSplit(false); setFocus(0) }
   }
-  const closeWhere = async (keep: (t: Tab) => boolean) => { if (await okToDrop(tabs.filter((t) => !keep(t)))) { goPane.current = true; keepTabs(keep) } }
+  const closeWhere = async (keep: (t: Tab) => boolean) => { const out = tabs.filter((t) => !keep(t)), ids = new Set(out.map((t) => t.id)); if (await okToDrop(out)) { goPane.current = true; keepTabs((t) => !ids.has(t.id)) } } // those it asked about, and none that came since
   // A plan that deleted or renamed objects was applied (Plan.then). The tabs of what is gone close without a question (askEdits asked before it was sent): their table is
   // not there any more, so neither is anything to send to it. The answer is what the toast adds to "Changes sent".
   const goneWith = (then: Plan['then']) => (t: Tab) => !!then && t.kind === 'table' && (then.droppedSchema !== undefined ? t.obj.Schema === then.droppedSchema : !!then.dropped?.some((o) => sameRef(o, t.obj)))
