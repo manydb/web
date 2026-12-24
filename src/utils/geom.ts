@@ -2,10 +2,10 @@
 // terminal. A result has it beside its cells, which hold the bytes: ResultData.shown, by row and column.
 export type Shown = Record<number, Record<number, string>>
 
-// joinShown is a with b, the texts of the rows that come after the first n
-export function joinShown(a: Shown | undefined, n: number, b: Shown | undefined): Shown | undefined {
+// addShown adds b, the texts of the rows that come after the first n, to a: in place, a result can arrive in a thousand parts
+export function addShown(a: Shown | undefined, n: number, b: Shown | undefined): Shown | undefined {
   if (!b) return a
-  const out = { ...a }
+  const out = a ?? {}
   for (const [i, row] of Object.entries(b)) out[n + Number(i)] = row
   return out
 }

@@ -48,7 +48,7 @@ import { written } from '../../utils/written'
 import { showing, whereIs, type Place } from '../../utils/showing'
 import { keywordsFor, completionKeys, completionSource, openCompletion, preselect, type Env } from './Completion'
 import { cmTheme } from './cmtheme'
-import { copiedGeom, rowGeom, geomText, joinShown } from '../../utils/geom'
+import { addShown, copiedGeom, geomText, rowGeom } from '../../utils/geom'
 import { compareValues, normItem, pinIdOf, startsWith, stmtAt } from '../../utils/results'
 import { Sql } from '../shell/Sql'
 import { sqlBidi } from './bidi'
@@ -306,7 +306,7 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
     try {
       await stream('POST', `/sessions/${sid}/exec/stream`, req, (ev, d) => {
         if (ev === 'columns') { items[d.i] = { n: ++resultNo.current, stmt: d.stmt, label: d.label || undefined, columns: d.columns ?? [], cells: [], affected: 0, hasRows: true, durationMs: 0, truncated: false, editable: false }; if (d.i === 0) { setActive(kept); setRsort([]); setSel(null) } show(true) }
-        else if (ev === 'rows') { items[d.i].shown = joinShown(items[d.i].shown, items[d.i].cells.length, d.shown); items[d.i].cells.push(...d.cells); show() }
+        else if (ev === 'rows') { items[d.i].shown = addShown(items[d.i].shown, items[d.i].cells.length, d.shown); items[d.i].cells.push(...d.cells); show() }
         else if (ev === 'done') {
           const it = items[d.i] ?? { n: ++resultNo.current, stmt: d.stmt, columns: [], cells: [], affected: 0, hasRows: false, durationMs: 0, truncated: false, editable: false }
           items[d.i] = { ...it, label: d.label || it.label, error: d.error || undefined, affected: d.affected, message: d.message, noticeId: d.noticeId || undefined, durationMs: d.durationMs, truncated: d.truncated, hasRows: d.hasRows, docs: d.docs ?? undefined, editable: !!d.editable, table: d.table ?? undefined, resultId: d.resultId || undefined, cursor: d.cursor || undefined }
@@ -547,7 +547,7 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
     if (!p.supported || !p.result) return { notes: [p.reason ?? 'Nothing more to load'] } // running the statement again would write
     const add = normItem(p.result), pageSize = x.pageSize ?? x.cells.length, notes = p.notice ? [p.notice] : []
     if (p.replace && !startsWith(add.cells, x.cells)) notes.splice(0, p.notice ? 1 : 0, 'The statement ran again and its rows came in another order, so the whole result was replaced') // in place of the notice, which says the first half
-    return { replace: p.replace, notes, next: p.replace ? { ...add, label: x.label, pinned: x.pinned, db: x.db, schema: x.schema, pageSize } : { ...x, cells: [...x.cells, ...add.cells], shown: joinShown(x.shown, x.cells.length, add.shown), docs: x.docs && add.docs ? [...x.docs, ...add.docs] : x.docs, truncated: !!p.more, cursor: add.cursor, pageSize, durationMs: x.durationMs + add.durationMs } }
+    return { replace: p.replace, notes, next: p.replace ? { ...add, label: x.label, pinned: x.pinned, db: x.db, schema: x.schema, pageSize } : { ...x, cells: [...x.cells, ...add.cells], shown: addShown(x.shown && { ...x.shown }, x.cells.length, add.shown), docs: x.docs && add.docs ? [...x.docs, ...add.docs] : x.docs, truncated: !!p.more, cursor: add.cursor, pageSize, durationMs: x.durationMs + add.durationMs } }
   }
   const loadMore = async () => {
     if (!cur?.truncated) return notify('Nothing more to load')
@@ -781,7 +781,7 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
   const spatial = cfg<boolean>(meta, 'table', 'decodeSpatial', true) !== false // geometries show as text
   const gridRows: GridRow[] = useMemo(() => !cur ? [] : !P.inserts.length ? sortedRows : [
     ...sortedRows,
-    ...P.inserts.map((n): GridRow => ({ key: 'n' + n.id, cells: cur.columns.map(() => ''), state: 'new', geom: cur.shown && n.from ? copiedGeom(cur.columns, n.vals, sortedRows.find((r) => r.key === n.from)) : undefined })),
+    ...P.inserts.map((n): GridRow => ({ key: 'n' + n.id, cells: cur.columns.map(() => ''), state: 'new', geom: cur.shown && n.from ? copiedGeom(cur.columns, n.vals, { cells: cur.cells[rowNo(n.from)] ?? [], geom: cur.shown[rowNo(n.from)] }) : undefined })),
   ], [sortedRows, P.inserts.length ? P.inserts : null, cur?.columns]) // eslint-disable-line react-hooks/exhaustive-deps
   const onSortCol = (col: string, additive: boolean) => setRsort((cur0) => {
     const c = cur0.find((x) => x.Column === col), rest = additive ? cur0.filter((x) => x.Column !== col) : []

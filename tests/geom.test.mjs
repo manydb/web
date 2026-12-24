@@ -2,7 +2,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { copiedGeom, geomText, isCutGeom, joinShown, rowGeom } from '../src/utils/geom.ts'
+import { copiedGeom, geomText, isCutGeom, addShown, rowGeom } from '../src/utils/geom.ts'
 import { geomOf } from '../src/utils/wkb.ts'
 
 const cases = JSON.parse(readFileSync(new URL('./geom.json', import.meta.url), 'utf8'))
@@ -38,9 +38,9 @@ test('the copy of a row shows the geometries it still has', () => {
 })
 
 test('more rows bring their texts along', () => {
-  assert.deepEqual(joinShown({ 0: { 1: 'A' } }, 100, { 0: { 1: 'B' }, 7: { 2: 'C' } }), { 0: { 1: 'A' }, 100: { 1: 'B' }, 107: { 2: 'C' } })
-  assert.deepEqual(joinShown({ 0: { 1: 'A' } }, 100, undefined), { 0: { 1: 'A' } })
-  assert.equal(joinShown(undefined, 0, undefined), undefined)
+  assert.deepEqual(addShown({ 0: { 1: 'A' } }, 100, { 0: { 1: 'B' }, 7: { 2: 'C' } }), { 0: { 1: 'A' }, 100: { 1: 'B' }, 107: { 2: 'C' } })
+  assert.deepEqual(addShown({ 0: { 1: 'A' } }, 100, undefined), { 0: { 1: 'A' } })
+  assert.equal(addShown(undefined, 0, undefined), undefined)
 })
 
 test('the start of a long geometry is known as one', () => {

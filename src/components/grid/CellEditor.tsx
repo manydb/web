@@ -113,7 +113,7 @@ function Editor({ col, value, readOnly, note, onDone, imagePreview = true, geom,
     const b = new Uint8Array(await f.arrayBuffer())
     const t = origBin ? null : textOf(b)
     if (t === null && b.length > MAX_FILE) return setRefused('That file is larger than 8 MB')
-    setRefused('')
+    setRefused(''); setWkt(geom ?? '')
     const v = t ?? '\\x' + hexOfBytes(b, '')
     if (isLarge(v)) return onLarge(v)
     if (t !== null) { setText(t); setBase(t); setMode('text'); setForceBin(false) } else {

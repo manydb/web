@@ -36,7 +36,7 @@ import { BulkUpdateDialog } from '../tools/BulkUpdateDialog'
 import { ColumnDialog, planMoveColumn } from '../tools/ColumnDialogs'
 import { copiedColumn, copyText, formatRows, plainText, readClip, withoutHeader, type CopyFormat } from '../../utils/copy'
 import { cellsAs, columnText, rectOf, rectSize } from '../../utils/selection'
-import { copiedGeom, rowGeom, geomText } from '../../utils/geom'
+import { copiedGeom, geomText, rowGeom } from '../../utils/geom'
 import { cutAmong, cutStart, isCut } from '../../utils/cutcell'
 import { columnDef, columnTip, listOf, menuItems } from '../../utils/contextmenu'
 import { cfg } from '../../utils/config'
@@ -360,7 +360,7 @@ export function DataTab({ sid, info, meta, obj, notify, active, initFilters, aga
   const rows: GridRow[] = useMemo(() => {
     if (!res) return []
     const server = res.cells.map((cells, i): GridRow => ({ key: keyed.keys[i], cells, state: deletes.has(keyed.keys[i]) ? 'deleted' : 'clean', geom: res.shown?.[i] }))
-    const fresh = inserts.map((n): GridRow => ({ key: 'n' + n.id, cells: res.columns.map(() => ''), state: 'new', geom: res.shown && n.from ? copiedGeom(res.columns, n.vals, server.find((r) => r.key === n.from)) : undefined }))
+    const fresh = inserts.map((n): GridRow => ({ key: 'n' + n.id, cells: res.columns.map(() => ''), state: 'new', geom: res.shown && n.from ? copiedGeom(res.columns, n.vals, { cells: res.cells[rowIdx(n.from)] ?? [], geom: res.shown[rowIdx(n.from)] }) : undefined }))
     return [...server, ...fresh]
   }, [res, keyed, deletes, inserts])
   const editedAll: Edits = useMemo(() => {
