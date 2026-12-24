@@ -622,13 +622,13 @@ export function DataTab({ sid, info, meta, obj, notify, active, initFilters, aga
     goTo(row.key, c)
     openAt({ row: row.key, col: res.columns[c].name, readOnly: !res.editable || row.state === 'deleted' })
   }
-  const clipRows = async () => { // clipboard text -> rows of cells
-    try { return readClip(await navigator.clipboard.readText()) } catch { notify('The browser did not allow reading the clipboard'); return [] }
+  const clipRows = async (csv?: Meta['config']['csv']) => { // clipboard text -> rows of cells
+    try { return readClip(await navigator.clipboard.readText(), csv) } catch { notify('The browser did not allow reading the clipboard'); return [] }
   }
   const asVal = (v: string | null): Val => (v === null ? { $: 'null' } : v)
   async function pasteRows() {
     if (!res?.editable) return notify(readOnlyWhy)
-    const lines = withoutHeader(await clipRows(), res.columns.map((c) => c.name)); if (!lines.length) return
+    const lines = withoutHeader(await clipRows(res.columns.length > 1 ? meta.config.csv : undefined), res.columns.map((c) => c.name)); if (!lines.length) return
     record()
     const made = lines.map((cells) => { const id = nextId.current++; return { id, vals: Object.fromEntries(cells.slice(0, res.columns.length).map((v, i) => [res.columns[i].name, asVal(v)])) } })
     setInserts((l) => [...l, ...made]); goTo('n' + made[made.length - 1].id)
