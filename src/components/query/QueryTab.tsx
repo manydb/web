@@ -145,7 +145,7 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
   const shownFor = useRef<{ row: string | null; id: number }>({ row: null, id: 0 }) // a number for the row the cursor is on: it stays when the row gets another key
   if (shownFor.current.row !== sel) shownFor.current = { row: sel, id: shownFor.current.id + 1 }
   const [detail, setDetail] = useState(false), [fieldQ, setFieldQ] = useState('') // the row details of the result, and their field search
-  const [vars, setVars] = useState<{ asked: Params; body: Record<string, unknown>; format?: string; explain?: boolean; refused?: string } | null>(null)
+  const [vars, setVars] = useState<{ asked: Params; body: Record<string, unknown>; format?: string; explain?: boolean; refused?: string; agreed?: boolean } | null>(null)
   const [dlg, setDlg] = useState<'' | 'export' | 'copyas' | 'cellsas' | 'sort'>('')
   const [cmenu, setCmenu] = useState<{ x: number; y: number } | null>(null) // the result cell menu
   const [hmenu, setHmenu] = useState<{ x: number; y: number; col: string } | null>(null) // the column header menu
@@ -232,10 +232,12 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
 
   // an editor of this tab begins with `-- sensitive`: what it runs is not written to the history
   const secret = () => views.current.some((v) => v && sensitive(v.state.doc.line(1).text)) || undefined
-  const send = async (body: Record<string, unknown>) => {
+  // agreed: the user has said yes to losing the changes in the results, before a dialog sent the run back here
+  const send = async (body: Record<string, unknown>, agreed = false) => {
     if (running || blocked()) return
-    if (pendingTotal > 0 && !(await confirm('Discard pending changes in the result tabs?', undefined, 'Discard'))) return
-    setPends({}); hist.current = []; undone.current = []
+    if (pendingTotal > 0 && !agreed && !(await confirm('Discard pending changes in the result tabs?', undefined, 'Discard'))) return
+    let gone = false // they go when the new results take the place of the old ones: safe mode, a parameter to fill in or the server may still stop the run
+    const over = () => { if (!gone) { gone = true; setPends({}); hist.current = []; undone.current = [] } }
     // like the terminal: with [editor] query_params off, variables the Variables dialog knows are sent unbound, so say how to bind them
     if (!ed.QueryParams && body.vars === undefined && Object.keys(savedVars[sid] ?? {}).some((k) => new RegExp(`:${k.replace(/\W/g, '')}\\b`).test(String(body.text ?? '')))) notify('Parameters are off: set [editor] query_params = true to bind :name on every run')
     const mine = ctrl.current = new AbortController()
@@ -244,7 +246,7 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
     const t0 = performance.now(), run = `${pinId}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}` // a cancelled run asks for its own answer, not for the next run's
     try {
       const keep = new Set(results.filter((r) => r.pinned || meta.config.editor.ResultMode === 'append').map((r) => r.n)) // append: earlier result tabs stay; a pinned one always does
-      const put = (items: ExecItem[]) => setResults((all) => [...all.filter((x) => keep.has(x.n)), ...items]) // the ones on the page now: their rows may have been read again since
+      const put = (items: ExecItem[]) => { over(); setResults((all) => [...all.filter((x) => keep.has(x.n)), ...items]) } // the ones on the page now: their rows may have been read again since
       const req = { ...body, sensitive: secret(), run, limit, pin: pinned ? pinId : undefined, tab: pinId, syntax: info.caps.Editor === 'mongo' ? syntax : undefined }
       // a big result streams in, so the first rows show while the rest arrives; small ones keep the one-shot path
       let items: ExecItem[], ranOn: string | undefined = showing(sid)?.database
@@ -265,7 +267,7 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
         api<{ note: string }>('GET', `/sessions/${sid}/exec/late?run=${encodeURIComponent(run)}`).then((r) => { if (r.note) setError((now) => (now === said ? `${said} ${r.note}` : now)) }, () => {})
       }
       else if (e instanceof ApiError && e.status === 422 && e.body.params) {
-        setVars({ asked: e.body as Params, body })
+        setVars({ asked: e.body as Params, body, agreed: true })
       } else if (e instanceof ApiError && refused) {
         setGate({ body, gate: e.body.gate, statements: e.body.statements ?? [], on: e.body.on, label: e.body.level ?? '', error: password ? e.message : undefined })
       } else setError(e instanceof Error ? e.message : String(e))
@@ -298,7 +300,7 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
           show(true)
         } else if (ev === 'end') { txState(d); troubled(d); if (d.database) ranOn(d.database) }
       }, signal)
-    } catch (e) { show(true); throw e }
+    } catch (e) { if (items.length) show(true); throw e } // refused before anything ran: the results stay
     return items
   }
   useEffect(() => {
@@ -1076,7 +1078,7 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
       <Boundary name="This dialog" note={KEPT} dialog onClose={() => { setVars(null); setExplain(null); setDlg(''); setToSet(null); setPlan(null); setHmenu(null); setCmenu(null) }}>
       {vars && <VariablesDialog sid={sid} asked={vars.asked} verb={vars.explain ? 'Explain' : 'Run'} initTypes={savedTypes[sid] ?? {}} init={vars.explain ? { ...savedVars[sid], ...lastRun(vars.asked)?.vals } : savedVars[sid] ?? {}} format={vars.format ?? String(ed.ParamFormat || 'colon')} onClose={() => { if (vars.refused) notify(vars.refused); setVars(null) }}
         onFormat={(f) => paramsOf(vars.body, f)}
-        onRun={(v, types, f, asked) => { savedVars[sid] = { ...savedVars[sid], ...v }; savedTypes[sid] = { ...savedTypes[sid], ...types }; rememberRun(sid, asked, v, f); const b = vars.body; setVars(null); const filled = { ...b, vars: v, varTypes: types, paramFormat: f }; if (vars.explain) setExplain(filled); else send(filled) }} />}
+        onRun={(v, types, f, asked) => { savedVars[sid] = { ...savedVars[sid], ...v }; savedTypes[sid] = { ...savedTypes[sid], ...types }; rememberRun(sid, asked, v, f); const b = vars.body; setVars(null); const filled = { ...b, vars: v, varTypes: types, paramFormat: f }; if (vars.explain) setExplain(filled); else send(filled, vars.agreed) }} />}
       {explain && <ExplainDialog sid={sid} body={explain} onParams={(e) => { setExplain(null); setVars({ asked: e.body, body: explain, format: explain.paramFormat as string | undefined, explain: true, refused: e.body.refused ? e.message : undefined }) }} onSql={onSql} notify={notify} onClose={() => setExplain(null)} />}
       {dlg === 'export' && cur && <ExportDialog sid={sid} dialect={info.caps.Dialect} notify={notify} onClose={() => setDlg('')} source={{ mode: 'query', text: cur.stmt, columns: [], limit, resultId: cur.resultId, loaded: cur.cells.length, cut: cur.truncated }} />}
       {toSet && toSet.of === cur?.n && cur?.table && <SetValueDialog sid={sid} schema={cur.table.schema} col={cur.columns[toSet.col].name} dialect={info.caps.Dialect} onClose={() => setToSet(null)} onPick={(v) => pickNow.current(v)} />}
@@ -1100,10 +1102,10 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
       )}
       {gate && (
         <Dialog title="Run these statements?" onClose={closeGate}>
-          <form onSubmit={(e) => { e.preventDefault(); send({ ...gate.body, confirmed: true, password }) }}>
+          <form onSubmit={(e) => { e.preventDefault(); send({ ...gate.body, confirmed: true, password }, true) }}>
           <On sid={sid} text={gate.on && `On ${whereIs(sid, undefined, gate.on)}, the connection of this tab`} />
           <pre><Sql sid={sid} text={gate.statements.join('\n')} /></pre>
-          <GateFields gate={gate.gate} label={gate.label} password={password} setPassword={setPassword} onEnter={() => send({ ...gate.body, confirmed: true, password })} />
+          <GateFields gate={gate.gate} label={gate.label} password={password} setPassword={setPassword} onEnter={() => send({ ...gate.body, confirmed: true, password }, true)} />
           {gate.error && <div className="text-del" style={{ marginTop: 8 }}>{gate.error}</div>}
           <div className={ACTIONS}>
             <button type="button" onClick={closeGate}>Cancel</button>
