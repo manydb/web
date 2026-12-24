@@ -274,6 +274,20 @@ test('a message that is said again stays its full time from then', async ({ page
   await expect(said).toHaveCount(0)
 })
 
+test('import: what the engine says of the file is in the message at the end', async ({ page }) => {
+  await page.route(/\/sessions\/[^/]+\/import$/, (r) => r.fulfill({ json: { job: 'j1' } }))
+  await page.route(/\/sessions\/[^/]+\/jobs\/j1\/events$/, (r) => r.fulfill({ status: 500, json: { error: 'no stream' } }))
+  await page.route(/\/sessions\/[^/]+\/jobs\/j1$/, (r) => r.fulfill({ json: { done: true, error: '', rows: 3, batches: 1, total: 0, checked: 0, hits: [], lines: ['0 in column id is kept as 0'] } }))
+  await connect(page)
+  await page.getByRole('treeitem', { name: 'customers', exact: true }).last().click()
+  await page.getByRole('button', { name: 'More actions', exact: true }).click()
+  await page.getByRole('menuitem', { name: /^Import/ }).click()
+  const dlg = page.getByRole('dialog', { name: 'Import into customers' })
+  await dlg.getByLabel('File', { exact: true }).setInputFiles({ name: 'c.csv', mimeType: 'text/csv', buffer: Buffer.from('id,name\n0,Zoe\n') })
+  await dlg.getByRole('button', { name: 'Import', exact: true }).click()
+  await expect(page.getByText('Processed 3 rows. 0 in column id is kept as 0', { exact: true })).toBeVisible()
+})
+
 test('a failed job opens its whole message with all of the output, not only the end of it', async ({ page }) => {
   const lines = Array.from({ length: 200 }, (_, i) => `psql: line ${i + 1}`), err = 'exit status 1 (what it restored before that stays in the database)'
   await page.route(/\/sessions\/[^/]+\/jobs$/, (r) => r.fulfill({ json: { lost: '', jobs: [{ id: 'j1', kind: 'restore', title: 'Restore nightly.sql', done: true, err, progress: -1, file: '', created: '2026-12-24T10:00:00Z', lines: lines.slice(-20) }] } }))
