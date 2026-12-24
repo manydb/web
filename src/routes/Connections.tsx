@@ -333,9 +333,11 @@ export function Connections() {
           <form className="flex gap-1.5" onSubmit={(e) => { e.preventDefault(); fromUrl() }}>
             {/* the well is a label: a press on the prompt puts the cursor in the field, and the ring is the well's */}
             <label className="flex-1 min-w-0 flex items-center gap-2 h-[34px] px-2.5 rounded-md bg-canvas border border-rule-2 cursor-text focus-within:border-ink focus-within:outline-[3px] focus-within:outline-ink/22"><span className="font-mono font-semibold text-accent-ink" aria-hidden>&gt;</span>
-              <input ref={urlBox} className="flex-1 min-w-0 bg-transparent border-0 p-0 focus-visible:outline-0" aria-label="Connection URL" placeholder="Paste a connection URL, or the path of a SQLite file" value={url} onChange={(e) => setUrl(e.target.value)} autoComplete="off" spellCheck={false} /></label>
+              <input ref={urlBox} className="flex-1 min-w-0 bg-transparent border-0 p-0 focus-visible:outline-0" aria-label="Connection URL" aria-describedby="new-conn-help" placeholder="Paste a connection URL" value={url} onChange={(e) => setUrl(e.target.value)} autoComplete="off" spellCheck={false} /></label>
             <button className="h-[34px]" type="submit" disabled={!url.trim()}>Continue</button>
           </form>
+          {/* the placeholder is short so that it fits the field; the rest of the hint is here, where it has room */}
+          <p id="new-conn-help" className="mt-1.5 mb-0 text-small text-ink-2">A URL, or the path of a SQLite or DuckDB file</p>
           <div className="grid grid-cols-[repeat(auto-fit,minmax(min(132px,100%),1fr))] gap-x-2 gap-y-0.5 mt-3.5 -mx-1" aria-label="Supported engines">
             {(meta.data?.drivers ?? []).map((d) => <button key={d} className="flex items-center gap-[9px] min-w-0 px-2 py-1 bg-transparent text-left hover:bg-soft" title={`New ${LABELS[d] ?? d} connection`} onClick={() => setEdit({ c: blank(d), idx: -1 })}><Logo driver={d} size={14} /><span className="truncate">{LABELS[d] ?? d}</span></button>)}
           </div>

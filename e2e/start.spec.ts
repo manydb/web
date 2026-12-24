@@ -265,3 +265,19 @@ test('a file dropped where nothing takes files does not replace the page', async
   await expect(page).toHaveURL(/\/sql$/)
   await expect(page.getByText('select 4712').first()).toBeVisible()
 })
+
+test('the SQLite path hint is fully visible in the New connection field', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/')
+  await expect(page.getByText('4 connections')).toBeVisible()
+  const box = page.getByRole('textbox', { name: 'Connection URL' })
+  const help = page.getByText('A URL, or the path of a SQLite or DuckDB file', { exact: true })
+  await expect(help).toBeVisible()
+  expect(await help.evaluate((el) => el.scrollWidth - el.clientWidth), 'the help line is cut off').toBeLessThanOrEqual(0)
+  const fits = await box.evaluate((el: HTMLInputElement) => {
+    const cs = getComputedStyle(el), ctx = document.createElement('canvas').getContext('2d')!
+    ctx.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`
+    return { placeholder: ctx.measureText(el.placeholder).width, field: el.clientWidth }
+  })
+  expect(fits.placeholder, `the placeholder is ${fits.placeholder} px in a field of ${fits.field} px`).toBeLessThanOrEqual(fits.field)
+})
