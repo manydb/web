@@ -3,7 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { CompletionContext } from '@codemirror/autocomplete'
 import { EditorState } from '@codemirror/state'
-import { aliasesIn, completionSource, fuzzy, rank, splitRef, statementAt, tablesRead } from '../src/components/query/Completion.ts'
+import { aliasesIn, completionSource, fuzzy, keywordsFor, rank, splitRef, statementAt, tablesRead } from '../src/components/query/Completion.ts'
 
 test('fuzzy is a case-insensitive subsequence match', () => {
   assert.equal(fuzzy('', 'x'), 0)
@@ -64,4 +64,16 @@ test('a Redis key that is not listed comes from the server', async () => {
   assert.equal(await accept(env, 'GET user:9', 'user:99'), 'GET user:99')
   await accept(env, 'GET u', 'x'); await accept(env, 'KEYS us*', 'x')
   assert.deepEqual(asked, ['user:9'])
+})
+
+test('keywords are offered without a dialect that lists its own, and the MongoDB words keep their case', async () => {
+  const labels = async (kind, own, doc, more) => {
+    const env = { ...redisEnv([]), kind, keywords: keywordsFor(kind, own), colsOf: async () => [], ...more }
+    return (await completionSource(() => env)(new CompletionContext(EditorState.create({ doc }), doc.length, false)))?.options.map((x) => x.label) ?? []
+  }
+  assert.equal((await labels('sql', undefined, 'sel'))[0], 'SELECT')
+  assert.equal((await labels('sql', 'select abort', 'sel')).filter((x) => x === 'SELECT').length, 1)
+  assert.ok((await labels('sql', 'select abort', 'abo')).includes('ABORT'))
+  assert.equal((await labels('mongo', undefined, 'ISOD'))[0], 'ISODate')
+  assert.deepEqual(await labels('sql', undefined, 'sel', { opts: { ...redisEnv([]).opts, keywords: false } }), [])
 })

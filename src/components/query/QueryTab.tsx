@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import CodeMirror from '@uiw/react-codemirror'
 import { MySQL, PostgreSQL, StandardSQL } from '@codemirror/lang-sql'
 import { EditorSelection, EditorState, Prec } from '@codemirror/state'
-import { LanguageSupport, foldEffect, foldedRanges, unfoldEffect } from '@codemirror/language'
+import { LanguageSupport, indentUnit, foldEffect, foldedRanges, unfoldEffect } from '@codemirror/language'
 import { EditorView as View, crosshairCursor, highlightWhitespace, keymap, rectangularSelection, type EditorView } from '@codemirror/view'
 import { SearchQuery, findNext, findPrevious, getSearchQuery, openSearchPanel, selectNextOccurrence, selectSelectionMatches, setSearchQuery } from '@codemirror/search'
 import { autocompletion, closeCompletion } from '@codemirror/autocomplete'
@@ -43,7 +43,7 @@ import { ExplainDialog } from './ExplainDialog'
 import { atLimit } from '../../utils/cutlist'
 import { OBJECTS, objectsChanged } from '../../utils/objects'
 import { showing, whereIs, type Place } from '../../utils/showing'
-import { completionKeys, completionSource, openCompletion, preselect, type Env } from './Completion'
+import { keywordsFor, completionKeys, completionSource, openCompletion, preselect, type Env } from './Completion'
 import { cmTheme } from './cmtheme'
 import { compareValues, normItem, pinIdOf, startsWith, stmtAt } from '../../utils/results'
 import { Sql } from '../shell/Sql'
@@ -51,6 +51,11 @@ import { sqlBidi } from './bidi'
 
 // parameter values are remembered per session, so running a statement again pre-fills the dialog
 const savedVars: Record<string, Record<string, string>> = {}
+// by connection and by the text of a statement: the parameter format and the values, by the names it has alone, it last ran with. Explain starts from them
+const savedRuns: Record<string, Record<string, { format: string; vals: Record<string, string> }>> = {}
+const rememberRun = (sid: string, asked: Params, vals: Record<string, string>, format: string) => {
+  for (const s of asked.statements ?? []) if (s.params.length) (savedRuns[sid] ??= {})[s.statement] = { format, vals: Object.fromEntries(s.params.map((n, i) => [format === 'question' ? String(i + 1) : n, vals[n] ?? ''])) }
+}
 
 type Pending = { body: Record<string, unknown>; gate: Gate; statements: string[]; label: string; error?: string; on?: Place } // on: where the tab's own connection is
 
@@ -81,6 +86,9 @@ const tabText = (stmt: string) => { const code = stmt.replace(/^(?:\s*(?:--[^\n]
 
 // built is the query builder's: its statement runs here in place of the editor's, and its controls stand where the editor does
 export type Built = { sql: string; write: () => Promise<string>; above: ReactNode; tools: ReactNode }
+
+// [editor] indent and indent_width: what Tab and a new line after a bracket write
+const indents = (indent: string, width: number) => [indentUnit.of(indent === 'tabs' ? '\t' : ' '.repeat(width || 4)), EditorState.tabSize.of(width || 4)]
 
 export function QueryTab({ built, onBuild, sid, info, meta, initial, notify, shown, autorun, fresh, tabKey, saved: savedTo, onText, onCancel, onDirty, onTx, onClose, onSaved, onSql }: { built?: Built; onBuild?: () => void; sid: string; info: SessionInfo; meta: Meta; initial: string; tabKey: string; notify: (m: string) => void; shown?: boolean; autorun?: boolean; fresh?: boolean; saved?: SavedRef; onText?: (t: string) => void; onCancel?: () => void; onDirty?: (dirty: boolean, lost?: number) => void; onTx?: (open: boolean) => void; onClose?: () => void; onSaved?: (q?: SavedRef) => void; onSql?: (text: string) => void }) {
   const [vimOn, setVimOn] = useState(() => flag('manydb-vim'))
@@ -228,9 +236,10 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, notify, sho
       const req = { ...body, sensitive: secret(), run, limit, pin: pinned ? pinId : undefined, tab: pinId, syntax: info.caps.Editor === 'mongo' ? syntax : undefined }
       // a big result streams in, so the first rows show while the rest arrives; small ones keep the one-shot path
       let items: ExecItem[], ranOn: string | undefined = showing(sid)?.database
+      const schema = showing(sid)?.schema // the server refuses the run when it is on another one
       if (limit < 0 || (limit || info.rowLimit || -1) > 1000) items = await runStream(req, mine.signal, keep, (db) => { ranOn = db })
       else { const r = await api<{ results: ExecItem[]; pinned?: boolean; inTx?: boolean; autoPinned?: boolean; objects?: boolean; database?: string }>('POST', `/sessions/${sid}/exec`, req, mine.signal); txState(r); items = r.results.map(normItem); ranOn = r.database }
-      if (!pinnedRef.current) items = items.map((x) => ({ ...x, db: ranOn }))
+      if (!pinnedRef.current) items = items.map((x) => ({ ...x, db: ranOn, schema }))
       const at = items.findIndex((x) => x.error)
       setResults([...keep, ...items]); setJson(false); setChart(false); setFind(null); setFocusCell(null); setRsort([]); setSel(null); setActive(items.length ? keep.length + Math.max(0, at) : Math.max(0, keep.length - 1))
       if (!items.length) setError('Nothing ran. Type a statement first.')
@@ -366,7 +375,7 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, notify, sho
       run_current: () => run(false), run_all: () => run(true), cancel_query: cancel, explain: explainNow, pin_connection: () => (info.pinnable ? togglePin() : notify(`${info.driver} cannot pin a connection to a tab`)),
       toggle_results: () => setShowRes((v) => !v),
       wrap_lines: () => { setFlag('manydb-wrap', !wrap); setWrap(!wrap) },
-      cleanup_variables: () => { delete savedVars[sid]; notify('Forgot the remembered variables') },
+      cleanup_variables: () => { delete savedVars[sid]; delete savedRuns[sid]; notify('Forgot the remembered variables') },
       toggle_comment: () => view.current && toggleComment(view.current), block_comment: () => view.current && toggleBlockComment(view.current),
       upper_case: () => mapSel((t) => t.toUpperCase()), lower_case: () => mapSel((t) => t.toLowerCase()),
       capitalize: () => mapSel((t) => t.toLowerCase().replace(/(^|[^\p{L}\p{N}_])(\p{L})/gu, (_, a, b) => a + b.toUpperCase())),
@@ -476,9 +485,12 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, notify, sho
       v.dispatch({ changes: { from, to, insert: r.text } })
     } catch (e) { notify(e instanceof Error ? e.message : String(e)) }
   }
-  const explainNow = () => {
+  const lastRun = (asked?: Params) => savedRuns[sid]?.[asked?.statements?.[0]?.statement ?? '']
+  const explainNow = async () => {
     const v = view.current; if (!v) return
-    setExplain(scope(v, false))
+    const body = scope(v, false)
+    const last = savedRuns[sid] && lastRun(await paramsOf(body).catch(() => undefined)) // the server cuts the statement out of the text
+    setExplain(last ? { ...body, paramFormat: last.format } : body)
   }
   const findInEditor = () => { if (view.current) { view.current.focus(); openSearchPanel(view.current) } }
   const paramsOf = async (body: Record<string, unknown>, format?: string) => api<Params>('POST', '/params', { text: body.text, current: body.current, offset: body.offset, dialect: info.caps.Dialect, session: sid, tab: pinId, paramFormat: format })
@@ -501,7 +513,7 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, notify, sho
   const dropPend = (id: string) => { for (const st of [hist, undone]) st.current = st.current.filter((h) => h.id !== id); setPends((m) => ({ ...m, [id]: emptyPend() })) }
   // moreOf returns the result x with up to size more rows
   const moreOf = async (x: ExecItem, size: number): Promise<ExecItem | undefined> => {
-    const p = await api<{ supported: boolean; reason?: string; notice?: string; replace?: boolean; result?: ExecItem; more?: boolean }>('POST', `/sessions/${sid}/exec/page`, { text: x.stmt, limit: size, offset: x.cells.length, cursor: x.cursor, resultId: x.resultId, sensitive: secret(), tab: pinId, pin: pinned ? pinId : undefined })
+    const p = await api<{ supported: boolean; reason?: string; notice?: string; replace?: boolean; result?: ExecItem; more?: boolean }>('POST', `/sessions/${sid}/exec/page`, { text: x.stmt, limit: size, offset: x.cells.length, cursor: x.cursor, resultId: x.resultId, schema: x.schema, sensitive: secret(), tab: pinId, pin: pinned ? pinId : undefined })
     if (!p.supported || !p.result) { notify(p.reason ?? 'Nothing more to load'); return } // running the statement again would write
     const add = normItem(p.result), pageSize = x.pageSize ?? x.cells.length, notes = p.notice ? [p.notice] : []
     if (p.replace && x.resultId) { // the server no longer had the copy the pending changes were made on, so they could not be committed
@@ -510,7 +522,7 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, notify, sho
     }
     if (p.replace && !startsWith(add.cells, x.cells)) notes.splice(0, p.notice ? 1 : 0, 'The statement ran again and its rows came in another order, so the whole result was replaced') // in place of the notice, which says the first half
     if (notes.length) notify(notes.join('. '))
-    return p.replace ? { ...add, label: x.label, pinned: x.pinned, pageSize } : { ...x, cells: [...x.cells, ...add.cells], docs: x.docs && add.docs ? [...x.docs, ...add.docs] : x.docs, truncated: !!p.more, cursor: add.cursor, pageSize, durationMs: x.durationMs + add.durationMs }
+    return p.replace ? { ...add, label: x.label, pinned: x.pinned, db: x.db, schema: x.schema, pageSize } : { ...x, cells: [...x.cells, ...add.cells], docs: x.docs && add.docs ? [...x.docs, ...add.docs] : x.docs, truncated: !!p.more, cursor: add.cursor, pageSize, durationMs: x.durationMs + add.durationMs }
   }
   const loadMore = async () => {
     if (!cur?.truncated) return notify('Nothing more to load')
@@ -653,7 +665,7 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, notify, sho
   const envRef = useRef<Env>(null as unknown as Env)
   envRef.current = {
     kind: info.caps.Editor === 'mongo' ? 'mongo' : info.caps.Editor === 'redis' ? 'redis' : 'sql',
-    objects: objs.data ?? [], saved: saved.data ?? [], keywords: info.caps.Editor === 'sql' ? (d.spec.keywords ?? '').split(/\s+/).filter(Boolean) : [],
+    objects: objs.data ?? [], saved: saved.data ?? [], keywords: keywordsFor(info.caps.Editor, d.spec.keywords),
     opts: { tables: ed.CompleteTables !== false, functions: ed.CompleteFunctions !== false, keywords: ed.CompleteKeywords !== false, prefixSchema: !!ed.PrefixSchema, addSpace: !!ed.AddSpace, upper: !!ed.UppercaseKeywords },
     findKeys: atLimit(info.caps, objs.data) ? (text, signal) => findObjects(sid, '^' + text, 50, signal).then((f) => f.Objects, () => []) : undefined,
     colsOf: (schema, table) => {
@@ -698,9 +710,10 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, notify, sho
     ])),
     rectangularSelection(), crosshairCursor(), // Alt-drag with the mouse
     ...(wrap ? [View.lineWrapping] : []),
+    ...indents(cfg(meta, 'editor', 'indent', 'spaces'), Number(cfg(meta, 'editor', 'indentWidth', 4))),
     sqlBidi,
     completion,
-  ], [vim, invis, wrap, completion]) // eslint-disable-line react-hooks/exhaustive-deps
+  ], [vim, invis, wrap, completion, meta]) // eslint-disable-line react-hooks/exhaustive-deps
   const setup = useMemo(() => ({ lineNumbers: true, foldGutter: true, autocompletion: false, closeBrackets: cfg<boolean>(meta, 'editor', 'closeBraces', true) !== false, highlightActiveLine: cfg<boolean>(meta, 'editor', 'highlightCurrent', true) !== false, highlightActiveLineGutter: cfg<boolean>(meta, 'editor', 'highlightCurrent', true) !== false }), [meta])
   // a result of the database before a switch stays to read: an edit or the next rows would come from the table of the same name here
   const cur = useMemo(() => {
@@ -781,10 +794,11 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, notify, sho
   // after a commit the statement runs again for the fresh rows (and a fresh resultId); the other result tabs stay
   const refresh = async (idx: number, item: ExecItem, added: number) => {
     const want = Math.max(item.cells.length + added, 1) // the new rows on top of what was loaded
+    const moved = !!item.table?.named && item.schema !== undefined && item.schema !== info.schema // a bare name is another table now
     try {
-      const r = await api<{ results: ExecItem[] }>('POST', `/sessions/${sid}/exec`, { text: item.stmt, limit: want, vars: {}, sensitive: secret(), tab: pinId, pin: pinned ? pinId : undefined })
+      const r = await api<{ results: ExecItem[] }>('POST', `/sessions/${sid}/exec`, { text: moved ? item.table!.named : item.stmt, limit: want, vars: {}, sensitive: secret(), tab: pinId, pin: pinned ? pinId : undefined })
       if (!r.results[0] || r.results[0].error) return notify(r.results[0]?.error ?? 'Could not reload the result')
-      let next: ExecItem = { ...normItem(r.results[0]), pageSize: item.pageSize }
+      let next: ExecItem = { ...normItem(r.results[0]), pageSize: item.pageSize, db: item.db, schema: item.schema }
       while (next.truncated && next.cells.length < want) { // the server caps one run at the row limit: load the rest of a grown result
         const n = await moreOf(next, want - next.cells.length)
         if (!n || n.cells.length <= next.cells.length) break
@@ -989,10 +1003,10 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, notify, sho
       {cur && <div role="tabpanel" id={`${uid}-panel`} aria-labelledby={`${uid}-tab-${active}`} className="contents" onFocusCapture={noteFocus}><Boundary name="The result" note={KEPT} of={`${active} ${cur.resultId} ${json} ${chart} ${msgView}`}>{resultsView()}</Boundary></div>}
       </>}
       <Boundary name="This dialog" note={KEPT} dialog onClose={() => { setVars(null); setExplain(null); setDlg(''); setPlan(null); setHmenu(null); setCmenu(null) }}>
-      {vars && <VariablesDialog sid={sid} asked={vars.asked} verb={vars.explain ? 'Explain' : 'Run'} init={savedVars[sid] ?? {}} format={vars.format ?? String(ed.ParamFormat || 'colon')} onClose={() => { if (vars.refused) notify(vars.refused); setVars(null) }}
+      {vars && <VariablesDialog sid={sid} asked={vars.asked} verb={vars.explain ? 'Explain' : 'Run'} init={vars.explain ? { ...savedVars[sid], ...lastRun(vars.asked)?.vals } : savedVars[sid] ?? {}} format={vars.format ?? String(ed.ParamFormat || 'colon')} onClose={() => { if (vars.refused) notify(vars.refused); setVars(null) }}
         onFormat={(f) => paramsOf(vars.body, f)}
-        onRun={(v, f) => { savedVars[sid] = { ...savedVars[sid], ...v }; const b = vars.body; setVars(null); const filled = { ...b, vars: v, paramFormat: f }; if (vars.explain) setExplain(filled); else send(filled) }} />}
-      {explain && <ExplainDialog sid={sid} body={explain} onParams={(e) => { setExplain(null); setVars({ asked: e.body, body: explain, explain: true, refused: e.body.refused ? e.message : undefined }) }} onSql={onSql} notify={notify} onClose={() => setExplain(null)} />}
+        onRun={(v, f, asked) => { savedVars[sid] = { ...savedVars[sid], ...v }; rememberRun(sid, asked, v, f); const b = vars.body; setVars(null); const filled = { ...b, vars: v, paramFormat: f }; if (vars.explain) setExplain(filled); else send(filled) }} />}
+      {explain && <ExplainDialog sid={sid} body={explain} onParams={(e) => { setExplain(null); setVars({ asked: e.body, body: explain, format: explain.paramFormat as string | undefined, explain: true, refused: e.body.refused ? e.message : undefined }) }} onSql={onSql} notify={notify} onClose={() => setExplain(null)} />}
       {dlg === 'export' && cur && <ExportDialog sid={sid} dialect={info.caps.Dialect} notify={notify} onClose={() => setDlg('')} source={{ mode: 'query', text: cur.stmt, columns: [], limit, resultId: cur.resultId, loaded: cur.cells.length, cut: cur.truncated }} />}
       {dlg === 'setvalue' && cur?.table && live.length > 0 && <SetValueDialog sid={sid} schema={cur.table.schema} col={cur.columns[Math.min(colRef.current, ids.length - 1)].name} dialect={info.caps.Dialect} onClose={() => setDlg('')} onPick={(v) => { const c = cur.columns[Math.min(colRef.current, ids.length - 1)].name; setDlg(''); change((p) => live.reduce((q, r) => setEdit(q, r.key, c, v), p)) }} />}
       {plan && <PlanDialog sid={sid} plan={plan} onClose={() => setPlan(null)} onApplied={applied} onFailed={failed} />}
