@@ -455,14 +455,14 @@ export function Workspace({ sid, target }: { sid: string; target?: Target }) {
   }
   const withFile = (f: { name: string; text: string } | null) => { if (f) newQuery(f.text) }
   // asked before something that takes the staged changes of these tabs with it: a drop, a truncate, or an import into a table that is open,
-  // whose rows are read again after it (dropFirst in DataTab is the same for the tab's own actions)
-  const dropEdits = async (mine: Tab[]) => {
+  // whose rows are read again after it (guard in DataTab is the same for the tab's own actions). They go when it
+  // has happened (dropEdits): it may still be refused
+  const askEdits = async (mine: Tab[]) => {
     if (!mine.length) return true
     if (isSending(sid, mine.map((t) => t.id))) { notify(SENDING); return false }
-    if (!(await confirm('Discard pending changes?', undefined, 'Discard'))) return false
-    for (const t of mine) if (t.kind === 'table') window.dispatchEvent(new CustomEvent(DROP_ROW_EDITS, { detail: t.obj }))
-    return true
+    return confirm('Discard pending changes?', undefined, 'Discard')
   }
+  const dropEdits = (refs: ObjRef[] = []) => { for (const o of refs) window.dispatchEvent(new CustomEvent(DROP_ROW_EDITS, { detail: o })) }
   const stagedIn = (refs: ObjRef[] = []) => tabs.filter((t) => t.kind === 'table' && refs.some((o) => sameRef(o, t.obj)) && holds.current[t.id]?.())
   // a file dropped on a tab: a data file onto a table's grid opens the import wizard on that table; a .sql file anywhere else opens in an editor
   const dropFile = (t: Tab, e: React.DragEvent) => {
@@ -513,7 +513,7 @@ export function Workspace({ sid, target }: { sid: string; target?: Target }) {
     if (!rest.some((x) => x.pane === 1)) { setSplit(false); setFocus(0) }
   }
   const closeWhere = async (keep: (t: Tab) => boolean) => { if (await okToDrop(tabs.filter((t) => !keep(t)))) keepTabs(keep) }
-  // A plan that deleted or renamed objects was applied (Plan.then). The tabs of what is gone close without a question (dropEdits asked before it was sent): their table is
+  // A plan that deleted or renamed objects was applied (Plan.then). The tabs of what is gone close without a question (askEdits asked before it was sent): their table is
   // not there any more, so neither is anything to send to it. The answer is what the toast adds to "Changes sent".
   const goneWith = (then: Plan['then']) => (t: Tab) => !!then && t.kind === 'table' && (then.droppedSchema !== undefined ? t.obj.Schema === then.droppedSchema : !!then.dropped?.some((o) => sameRef(o, t.obj)))
   const afterPlan = (then: Plan['then']): string => {
@@ -1062,7 +1062,7 @@ export function Workspace({ sid, target }: { sid: string; target?: Target }) {
       </div>
       {!zen && !inSide && status}
       <Boundary name="This dialog" note="The tabs and their unsent changes are kept." dialog onClose={closeDialogs}>
-      {dropImport && <ImportDialog sid={sid} table={dropImport.obj} file={dropImport.file} notify={notify} onClose={() => setDropImport(null)} before={() => dropEdits(stagedIn([dropImport.obj]))} onDone={() => { setDropImport(null); qc.invalidateQueries() }} />}
+      {dropImport && <ImportDialog sid={sid} table={dropImport.obj} file={dropImport.file} notify={notify} onClose={() => setDropImport(null)} before={() => askEdits(stagedIn([dropImport.obj]))} onDone={(agreed) => { if (agreed) dropEdits([dropImport.obj]); setDropImport(null); qc.invalidateQueries() }} />}
       {tmenu && <TabMenu x={tmenu.x} y={tmenu.y} label="Tab menu" onClose={() => setTmenu(null)} items={filterMenu(meta.data.menus?.tab ?? [{ label: 'Close', action: 'close_tab' }], {}).map((it): [string, () => void, string?] => [it.label, () => tabAction(it.action, tmenu.id), whyNot(it)])} />}
       {dbMenuAt && <TabMenu x={dbMenuAt.x} y={dbMenuAt.y} label={dbMenuAt.db} onClose={() => setDbMenuAt(null)} items={filterMenu(meta.data.menus?.database ?? [{ label: 'Open in current tab', action: 'open' }], { kind: 'database', caps: i.caps as unknown as Record<string, unknown> }).map((it): [string, () => void, string?] => [it.label, () => { setDbMenu(false); dbAction(it.action, dbMenuAt.db) }, whyNot(it)])} />}
       {safeDlg && <SafeModeDialog sid={sid} info={i} onClose={() => setSafeDlg(false)} onDone={() => { setSafeDlg(false); qc.invalidateQueries({ queryKey: ['session', sid] }) }} />}
@@ -1070,7 +1070,7 @@ export function Workspace({ sid, target }: { sid: string; target?: Target }) {
       {settingsDlg && <SettingsDialog notify={notify} onClose={() => setSettingsDlg(false)} />}
       {recentDlg && <RecentDialog onClose={() => setRecentDlg(false)} onPick={(e) => openRecentFile(e).then(withFile, (e) => notify(e.message))} />}
       {palette && <PaletteHost sid={sid} info={i} dbs={dbs.data?.databases ?? []} bindings={bindings} onTable={(o, nt) => openObj(o, true, undefined, !!nt)} onSql={newQuery} onDb={switchDb} onAction={(a) => act.current(a)} onNotify={notify} onClose={() => setPalette(false)} />}
-      {plan && <PlanDialog sid={sid} plan={plan} onClose={() => setPlan(null)} before={() => dropEdits([...tabs.filter((t) => dirty.current[t.id] && goneWith(plan.then)(t)), ...stagedIn(plan.then?.emptied)])} onApplied={() => { const closed = afterPlan(plan.then); setPlan(null); objectsChanged(qc, sid); qc.invalidateQueries(); notify(closed ? `Changes sent.${closed}` : 'Changes sent') }} />}
+      {plan && <PlanDialog sid={sid} plan={plan} onClose={() => setPlan(null)} before={() => askEdits([...tabs.filter((t) => dirty.current[t.id] && goneWith(plan.then)(t)), ...stagedIn(plan.then?.emptied)])} onApplied={() => { const closed = afterPlan(plan.then); dropEdits(plan.then?.emptied); setPlan(null); objectsChanged(qc, sid); qc.invalidateQueries(); notify(closed ? `Changes sent.${closed}` : 'Changes sent') }} />}
       {pending && machine.current && <WhichKey prefix={km!.prefix} ctx={pending} keys={machine.current.bindings(pending).filter(offered())} help={km!.bindings.find((b) => b.Action === 'help' && !b.NoPrefix)?.Key} supported={supported} />}
       {tool === 'search' && <SearchDialog sid={sid} info={i} onClose={() => setTool('')} onOpen={openHit} />}
       {tool === 'users' && <UsersDialog sid={sid} info={i} onPlan={setPlan} onClose={() => setTool('')} />}

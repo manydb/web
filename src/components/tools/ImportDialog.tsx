@@ -41,8 +41,9 @@ type Preview = { columns: string[]; rows: string[][]; likelyDelimiter?: string; 
 
 const sourceOf = (file: string) => (/\.json(\.gz)?$/i.test(file) ? 'json' : /\.sql(\.gz)?$/i.test(file) ? 'sql' : /\.(parquet|pq)$/i.test(file) ? 'parquet' : 'csv')
 
+// before asks about unsent edits, once, unless the rows go to a new table; onDone(true): the user agreed to lose them, and the import is done.
 // `file` starts the dialog with a file dropped on the table (the drop zones live in the grid and the sidebar).
-export function ImportDialog({ sid, table: ref, file: dropped, onClose, before, onDone, notify }: { sid: string; table: ObjRef; file?: File; onClose: () => void; before?: () => Promise<boolean>; onDone: () => void; notify: (m: string) => void }) {
+export function ImportDialog({ sid, table: ref, file: dropped, onClose, before, onDone, notify }: { sid: string; table: ObjRef; file?: File; onClose: () => void; before?: () => Promise<boolean>; onDone: (agreed: boolean) => void; notify: (m: string) => void }) {
   const base = `/sessions/${sid}`
   const [file, setFile] = useState<File | null>(dropped ?? null)
   const [fileName, setFileName] = useState(dropped?.name ?? '')
@@ -118,10 +119,14 @@ export function ImportDialog({ sid, table: ref, file: dropped, onClose, before, 
     const one = new DataTransfer(); one.items.add(f); if (field.current) field.current.files = one.files // the field shows its name
     setErr(''); pick(f)
   }
+  const agreed = useRef(false)
   const start = async (confirmed: boolean) => {
     if (startingRef.current) return
     startingRef.current = true
-    if (before && !(await before())) { startingRef.current = false; return }
+    if (before && !create && !agreed.current) {
+      if (!(await before())) { startingRef.current = false; return }
+      agreed.current = true
+    }
     setStarting(true); setJobId(''); setJob(null)
     setErr(''); askNotify()
     try {
@@ -143,7 +148,7 @@ export function ImportDialog({ sid, table: ref, file: dropped, onClose, before, 
       if (source === 'sql' || create) qc.invalidateQueries({ queryKey: ['objects', sid] }) // also after an error: a part of a SQL file may be there
       const done = source === 'sql' ? `Ran ${count(j.rows, 'statement')}` : `Processed ${count(j.rows, 'row')}`
       desktopNotify(j.error ? `Import failed: ${j.error}` : done)
-      if (!j.error) { notify(done); onDone() }
+      if (!j.error) { notify(done); onDone(agreed.current && !create) }
     } catch (e) { if (!ac.signal.aborted) setErr(msg(e)) }
   }
   const stop = () => { setStopping(true); api('POST', `${base}/jobs/${jobId}/cancel`).catch((e) => { setStopping(false); setErr(msg(e)) }) }

@@ -275,9 +275,8 @@ export function DataTab({ sid, info, meta, obj, notify, active, initFilters, aga
     if (!q || (await confirm(q, undefined, 'Discard'))) dropPending()
   }
   const { send: apply, stop, hold: holdSend, blocked, sending } = useSend(sid, notify)
+  // before a structure change, a bulk update or an import it only asks: the edits go when that has happened
   const guard = async () => !blocked() && (pending === 0 || (await confirm('Discard pending changes?', undefined, 'Discard')))
-  // asked before a structure change, a bulk update or an import runs: the rows are read again after it
-  const dropFirst = async () => { if (!(await guard())) return false; if (pending) dropPending(); return true }
   useEffect(() => { // the workspace asked about them, for something of its own that reads the rows again
     const on = (e: Event) => { if (sameRef((e as CustomEvent<ObjRef>).detail, obj)) dropPending() }
     window.addEventListener(DROP_ROW_EDITS, on)
@@ -335,7 +334,7 @@ export function DataTab({ sid, info, meta, obj, notify, active, initFilters, aga
     else { setEdits((e) => Object.fromEntries(Object.entries(e).filter(([k]) => keyed.byKey.has(k)))); setDeletes((d) => new Set([...d].filter((k) => keyed.byKey.has(k)))) }
     const src = moveSources(inserts, (k) => (keyed.hasKey && keyed.byKey.has(k) ? k : undefined))
     if (src.lost) setInserts(src.inserts)
-    const noCol = info.caps.Document ? [] : goneColumns({ edits, deletes, inserts }, [...res.columns.map((c) => c.name), ...hidden]) // a document may just lack the field; a copied row has the hidden columns too
+    const noCol = info.caps.Document ? [] : goneColumns({ edits, deletes, inserts }, [...res.columns.map((c) => c.name), ...hidden, ...(cols.data ?? []).filter((c) => c.Invisible).map((c) => c.Name)]) // a document may just lack the field; a copied row has the hidden and INVISIBLE columns too
     if (noCol.length) { setEdits((e) => withoutColumns(e, noCol)); setInserts((l) => l.map((n) => ({ ...n, vals: withoutColumns({ v: n.vals }, noCol).v ?? {} }))) }
     if (gone || src.lost || noCol.length) { hist.current = []; undone.current = [] }
     if (src.lost) notify(lostSources(src.lost))
@@ -456,14 +455,15 @@ export function DataTab({ sid, info, meta, obj, notify, active, initFilters, aga
   const nMarked = marked.size ? rows.reduce((n, r) => n + (marked.has(r.key) ? 1 : 0), 0) : 0 // of the rows that are there: a new row that was taken back keeps no mark
   const duplicate = async () => {
     if (!picked.length || !res) return
-    // with hidden columns, or without its documents, the page does not have the whole of a loaded row: it is read again, or the copy would lack
+    // with hidden or INVISIBLE columns, or without its documents, the page does not have the whole of a loaded row: it is read again, or the copy would lack
     // values or their types
     const get = await wholes(picked); if (!get) return
     const cellsOf = (r: GridRow) => r.cells.map((_, i) => get(r, i))
     const loaded = picked.filter((r) => r.state !== 'new'), whole = new Map<string, { vals: Insert['vals']; like?: string }>()
-    if ((hidden.length || res.docsLeft) && loaded.length) {
+    const invisible = cols.data?.some((c) => c.Invisible) // SELECT * leaves them out: they are read by name
+    if ((hidden.length || invisible || res.docsLeft) && loaded.length) {
       try {
-        const full = await api<ResultData>('POST', `${base}/rows`, { ref: obj, filters, sort, columns: [], limit, offset })
+        const full = await api<ResultData>('POST', `${base}/rows`, { ref: obj, filters, sort, columns: invisible ? cols.data!.map((c) => c.Name) : [], limit, offset })
         if (full.resultId) beacon(`/sessions/${sid}/results/${full.resultId}`)
         const at = wholeRows(res.columns, loaded.map(cellsOf), full), rest = full.columns.map((c) => ({ ...c, auto: c.auto || res.columns.some((s) => s.name === c.name) })) // auto: not taken from here
         if (at.includes(-1)) return notify('Not duplicated: a row is not the same on the server any more. Reload the table')
@@ -506,6 +506,7 @@ export function DataTab({ sid, info, meta, obj, notify, active, initFilters, aga
   // only the grid's own commit sends the staged edits; before a plan from a tool (bulk update, column edit, move column) they are asked about
   const applied = (own: boolean) => {
     setPlan(null); setStructNote('')
+    if (!own) dropPending() // agreed to (guard)
     if (!own && renamed.current) { onRenamed?.(renamed.current); return notify(`Renamed to ${renamed.current}`) }
     setNonce((n) => n + 1); cols.refetch()
     if (own) {
@@ -895,9 +896,9 @@ export function DataTab({ sid, info, meta, obj, notify, active, initFilters, aga
       </Boundary>
       <Boundary name="This dialog" note={KEPT} dialog onClose={() => { setColForm(null); setPlan(null); setDlg(''); setToSet(null); setHmenu(null); setCmenu(null) }}>
       {colForm && <ColumnDialog sid={sid} obj={obj} col={colForm} onPlan={toolPlan} onClose={() => setColForm(null)} />}
-      {plan && <PlanDialog sid={sid} plan={plan} onClose={() => setPlan(null)} before={planOwn ? undefined : dropFirst} onApplied={() => applied(planOwn)} onFailed={(e) => failed(e, planOwn)} />}
+      {plan && <PlanDialog sid={sid} plan={plan} onClose={() => setPlan(null)} before={planOwn ? undefined : guard} onApplied={() => applied(planOwn)} onFailed={(e) => failed(e, planOwn)} />}
       {dlg === 'export' && <ExportDialog sid={sid} dialect={info.caps.Dialect} notify={notify} onClose={() => setDlg('')} source={{ mode: 'table', ref: obj, filters: expFilters ?? filters, sort, columns: hidden.length ? visible : [], limit: expFilters ? 0 : limit, offset: expFilters ? 0 : offset }} />}
-      {dlg === 'import' && <ImportDialog sid={sid} table={obj} notify={notify} onClose={() => setDlg('')} before={dropFirst} onDone={() => setNonce((n) => n + 1)} />}
+      {dlg === 'import' && <ImportDialog sid={sid} table={obj} notify={notify} onClose={() => setDlg('')} before={guard} onDone={(agreed) => { if (agreed) dropPending(); setNonce((n) => n + 1) }} />}
       {hmenu && <ItemMenu x={hmenu.x} y={hmenu.y} label={`Column ${hmenu.col}`} onClose={() => setHmenu(null)} items={menuItems(listOf(meta.menus, 'header'), {}).filter((it) => it.action !== 'show_all_columns' || hidden.length > 0)} onPick={(it) => colAct(it.action, hmenu.col)} />}
       {cmenu && <ItemMenu x={cmenu.x} y={cmenu.y} label="Cell menu" onClose={() => setCmenu(null)} items={menuItems(listOf(meta.menus, 'grid'), { editable: !!res?.editable && !stale, caps: info.caps })} onPick={(it) => { const f = keyActions[it.action]; if (f) f(); else notify(`${it.label}: not available here`) }} />}
       {toSet && res && <SetValueDialog sid={sid} schema={obj.Schema} dialect={info.caps.Dialect} onClose={() => setToSet(null)}
