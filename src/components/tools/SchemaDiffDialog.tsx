@@ -11,23 +11,24 @@ import { MigrationDialog, type Migration } from './MigrationDialog'
 
 const NONE = 'No differences: the two schemas have the same structure.' // an older engine does not say what it did not compare
 
-export function SchemaDiffDialog({ sid, info, onPlan, onClose, notify }: { sid: string; info: SessionInfo; onPlan: (p: Plan) => void; onClose: () => void; notify: (m: string) => void }) {
+export function SchemaDiffDialog({ sid, info, onPlan, onText, onClose, notify }: { sid: string; info: SessionInfo; onPlan: (p: Plan) => void; onText: (sql: string) => void; onClose: () => void; notify: (m: string) => void }) {
   const hasSchemas = !!info.caps.Schemas
   const q = useQuery({ queryKey: ['schemas', sid], queryFn: () => api<{ schemas: string[]; current: string }>('GET', `/sessions/${sid}/schemas`), gcTime: 0, enabled: hasSchemas })
   const targets = useQuery({ queryKey: ['diff-targets', sid], queryFn: () => api<{ connections: string[] }>('GET', `/sessions/${sid}/tools/schema-diff`), gcTime: 0 })
   const [from, setFrom] = useState(info.schema), [to, setTo] = useState(''), [conn, setConn] = useState('')
   const [drops, setDrops] = useState(false)
-  const [err, setErr] = useState(''), [busy, setBusy] = useState<'' | 'plan' | 'files'>(''), [same, setSame] = useState('')
+  const [err, setErr] = useState(''), [busy, setBusy] = useState<'' | 'plan' | 'text' | 'files'>(''), [same, setSame] = useState('')
   const [mig, setMig] = useState<Migration | null>(null)
   const schemas = q.data?.schemas ?? [], others = targets.data?.connections ?? []
   const here = '', body = { From: hasSchemas ? from : '', To: to, With: conn }
   // another connection's schemas are not listed here: its field is typed, and empty means its current schema
   const ready = hasSchemas ? !!from && (conn !== here || (!!to && from !== to)) : conn !== here
-  const run = async (what: 'plan' | 'files') => {
+  const run = async (what: 'plan' | 'text' | 'files') => {
     setBusy(what); setErr(''); setSame('')
     try {
-      if (what === 'plan') {
-        const p = await api<Plan & { same?: string }>('POST', `/sessions/${sid}/tools/schema-diff`, body)
+      if (what !== 'files') {
+        const p = await api<Plan & { same?: string; text?: string }>('POST', `/sessions/${sid}/tools/schema-diff`, what === 'text' ? { ...body, Text: true, Drops: drops } : body)
+        if (p.text) { onClose(); onText(p.text); return }
         if (p.statements.length) { onClose(); onPlan({ ...p, schema: body.From || undefined }); return }
         setSame(p.same ?? NONE)
       } else {
@@ -51,13 +52,14 @@ export function SchemaDiffDialog({ sid, info, onPlan, onClose, notify }: { sid: 
       {hasSchemas && <div className={ROW}><label className={LABEL}>{others.length ? 'Schema' : 'To look like'}</label>
         {conn === here ? <Select className={FIELD} placeholder="Pick a schema" aria-label="To schema" value={to} onChange={setTo} options={schemas.filter((s) => s !== from)} />
           : <input aria-label="To schema" className="flex-1 min-w-0" placeholder="empty: the schema that connection opens in" value={to} onChange={(e) => setTo(e.target.value)} />}</div>}
-      <label className="flex items-start gap-2.5 my-2 pl-[138px] max-[760px]:pl-0"><input type="checkbox" className="mt-[3px]" checked={drops} onChange={(e) => setDrops(e.target.checked)} /><span>Migration files also drop the tables that only the first schema has
-        <span className="block mt-0.5 text-small text-ink-2">Off, the files leave those tables alone. Plan changes always includes the drops.</span></span></label>
+      <label className="flex items-start gap-2.5 my-2 pl-[138px] max-[760px]:pl-0"><input type="checkbox" className="mt-[3px]" checked={drops} onChange={(e) => setDrops(e.target.checked)} /><span>Drop the tables that only the first schema has
+        <span className="block mt-0.5 text-small text-ink-2">Off, migration files leave those tables alone and an editor tab has their drops as comments. Plan changes always includes the drops.</span></span></label>
       {same && <div className="text-ink-2" role="status">{same}</div>}
       {err && <div className="text-del whitespace-pre-wrap" role="alert">{err}</div>}
       <div className={ACTIONS}>
         <button onClick={onClose}>Cancel</button>
         <button disabled={!!busy || !ready} onClick={() => run('files')} title="Preview an up and a down script and save them as a pair">{busy === 'files' ? 'Comparing…' : 'Migration files…'}</button>
+        <button disabled={!!busy || !ready} onClick={() => run('text')} title="Write the statements to a new editor tab, to change them or leave some out">{busy === 'text' ? 'Comparing…' : 'Open in editor'}</button>
         <button className="btn-primary" disabled={!!busy || !ready} onClick={() => run('plan')}>{busy === 'plan' ? 'Comparing…' : 'Plan changes'}</button>
       </div>
     </Dialog>

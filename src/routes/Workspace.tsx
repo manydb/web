@@ -1071,7 +1071,7 @@ export function Workspace({ sid, target }: { sid: string; target?: Target }) {
       {tool === 'shared' && <SharedDialog notify={notify} onClose={() => setTool('')} />}
       {publishing && <PublishDialog what={publishing} notify={notify} onClose={() => setPublishing(null)} />}
       {notebook && <NotebookDialog sid={sid} text={notebook.text} title={notebook.title} notify={notify} onClose={() => setNotebook(null)} />}
-      {tool === 'schemadiff' && <SchemaDiffDialog sid={sid} info={i} notify={notify} onPlan={setPlan} onClose={() => setTool('')} />}
+      {tool === 'schemadiff' && <SchemaDiffDialog sid={sid} info={i} notify={notify} onPlan={setPlan} onText={newQuery} onClose={() => setTool('')} />}
       {tool === 'datadiff' && <DataDiffDialog sid={sid} info={i} onPlan={setPlan} onClose={() => setTool('')} />}
       {fake && <FakeDataDialog sid={sid} obj={fake} onPlan={setPlan} notify={notify} onClose={() => setFake(null)} />}
       {tool === 'procs' && <ProcessDialog sid={sid} info={i} notify={notify} onClose={() => setTool('')} />}
