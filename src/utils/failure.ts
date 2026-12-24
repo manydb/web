@@ -22,6 +22,10 @@ export const readAgain = (e: unknown) => !!(e as { body?: { evicted?: boolean } 
 export const READ_AGAIN = 'The server no longer had these rows, so they are read again. Your changes stay: look at them and send them again.'
 export const mayHaveSaved = (e: unknown) => unanswered(e as SaveError) || !!(e as SaveError).body?.partial
 export const savedOf = (e: unknown): number[] => (e as SaveError).body?.saved ?? []
+// staleOf: the server refused a change because someone else had changed the same row since it was loaded ([table] check_changed). change is the
+// place of that change in the request, from 1 on; message says which row and column.
+export type Stale = { change: number; columns: string[]; message: string }
+export const staleOf = (e: unknown): Stale | null => (e as { body?: { stale?: Stale } }).body?.stale ?? null
 // tool: the plan of a tool (a data diff), whose changes are staged nowhere: there is no rest that waits to be sent.
 export function saveFailed(e: unknown, sent: { display: string }[] = [], tool = false): string {
   const { body, message } = e as SaveError
