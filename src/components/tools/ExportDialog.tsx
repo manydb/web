@@ -44,7 +44,7 @@ export function ExportDialog({ sid, dialect, source, onClose, notify }: { sid: s
     setBusy(true); setErr(''); askNotify()
     const ac = abort.current = new AbortController()
     try {
-      let cut = 0
+      let cut = 0, note = ''
       const body = {
         mode: source.mode === 'query' ? 'query' : page ? 'page' : 'table', format, gzip: gzip && !BINARY.has(format),
         structure: structure && format === 'sql' && table, drop: drop && format === 'sql' && table, columns: source.columns, invisible: table && !page && invisible, filename: name.trim() || undefined, fileName: name.trim() || undefined,
@@ -60,12 +60,12 @@ export function ExportDialog({ sid, dialect, source, onClose, notify }: { sid: s
         running.current = ''
         if (j.error) throw new Error(j.error)
         const f = await download(`/sessions/${sid}/jobs/${job}/file`, undefined, ac.signal)
-        saveBlob(f.blob, f.name)
+        saveBlob(f.blob, f.name); note = f.note
       } else {
         const f = await download(`/sessions/${sid}/export`, body, ac.signal)
-        saveBlob(f.blob, f.name); cut = f.cut
+        saveBlob(f.blob, f.name); cut = f.cut; note = f.note
       }
-      notify(exportSaved(cut)); desktopNotify('Export finished'); onClose()
+      notify(exportSaved(cut, note)); desktopNotify('Export finished'); onClose()
     } catch (e) { if (!ac.signal.aborted) { setErr(msg(e)); setBusy(false); setRows(null) } }
   }
   return (
