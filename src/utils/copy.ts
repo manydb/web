@@ -1,9 +1,15 @@
 // "Copy as" formats for rows and cells, shared by the data grid and query results.
 import type { Meta, ResultCol } from './api'
+// @ts-ignore: node --test (web/test) needs the .ts extension that tsc refuses
+import { cellText, isRaw, type Cell } from './rawtext.ts'
+// @ts-ignore: as above
+import { isBinCell } from './binary.ts'
 
 export const COPY_FORMATS = ['Plain', 'JSON', 'HTML', 'Markdown Table', 'CSV', 'CSV with Header', 'INSERT Statement'] as const
 export type CopyFormat = (typeof COPY_FORMATS)[number]
-type Cells = (string | null)[][]
+type Cells = Cell[][] // a text that is not UTF-8 stays one for the app's own paste; in the copied text it is \x and hex digits
+type Texts = (string | null)[][]
+const texts = (rows: Cells): Texts => rows.map((r) => r.map(cellText))
 
 // clipCell is a cell's text on the clipboard: a value that a spreadsheet would run as a formula gets a ' in front, a number
 // stays a number. The same rule as clipCell in the terminal (export.Neutralize). A value that has the ' already gets one
@@ -51,8 +57,8 @@ const breaksKept = (s: string) => (s.includes('\r\n') && !bareBreak(s) ? s + '\n
 
 // plainText is rows as tab separated text, which a paste reads back as the same cells. One value alone is copied as it is.
 export function plainText(rows: Cells): string {
-  if (rows.length === 1 && rows[0].length === 1) return keepCopy(clipCell(rows[0][0]), rows)
-  return keepCopy(breaksKept(rows.map((r) => r.map(tabField).join('\t')).join('\n')), rows)
+  if (rows.length === 1 && rows[0].length === 1) return keepCopy(clipCell(cellText(rows[0][0])), rows)
+  return keepCopy(breaksKept(texts(rows).map((r) => r.map(tabField).join('\t')).join('\n')), rows)
 }
 
 // quotedField is the "…" field that starts at i: its text and where it ends. Null when the quotes do not enclose the whole field.
@@ -84,8 +90,8 @@ function tabbed(s: string, delim: string, quote: string): boolean {
 // split reads fields that stand between separators and rows that stand between line breaks. A field quoted as a whole is unquoted; a quote
 // inside a field is text. word without quotes is null, if there is such a word: both programs copy it like that, and a text that is the same word
 // with quotes.
-function split(s: string, sep: string, quote: string, word?: string): Cells {
-  const recs: Cells = []
+function split(s: string, sep: string, quote: string, word?: string): Texts {
+  const recs: Texts = []
   let rec: (string | null)[] = []
   for (let i = 0; ;) {
     const q = quotedField(s, i, sep, quote)
@@ -107,7 +113,7 @@ function split(s: string, sep: string, quote: string, word?: string): Cells {
 // that both are tested with. It is tab separated (spreadsheets, Copy rows of both programs), every line a row. rows is given for a paste of
 // rows, with the [csv] settings: text without a tab between two fields is CSV then, when every line has the same number of fields, two at
 // least. Otherwise it is one value per line: a comma in a name must not split it.
-export function parseClip(text: string, rows?: Pick<Meta['config']['csv'], 'Delimiter' | 'Quote' | 'NullAs'>): Cells {
+export function parseClip(text: string, rows?: Pick<Meta['config']['csv'], 'Delimiter' | 'Quote' | 'NullAs'>): Texts {
   // When every line break is \r\n, the clipboard may have made them so (Windows). With a bare \n among them nobody touched them, and a \r\n
   // inside a value is data.
   const s = (bareBreak(text) ? text : text.replace(/\r\n/g, '\n')).replace(/\r?\n$/, '')
@@ -123,17 +129,31 @@ export function parseClip(text: string, rows?: Pick<Meta['config']['csv'], 'Deli
   return recs
 }
 
-export function formatRows(fmt: CopyFormat, cols: ResultCol[], rows: Cells, csv: Meta['config']['csv'], dialect: string, table = 'table_name'): string {
-  const names = cols.map((c) => c.name)
+// The types whose cells are bytes where they read \x and hex digits: binaryType in internal/db/format.go
+const BINARY = /^((tiny|medium|long)?blob|(var)?binary|bytea|bytes|image|(long )?raw)\b/i
+// bytesLit is Dialect.BytesLiteral
+const bytesLit = (dialect: string, hex: string) => {
+  switch (dialect) {
+    case 'mysql': case 'mariadb': case 'sqlite': case 'clickhouse': case 'snowflake': case 'athena': case 'influxsql': return `X'${hex}'`
+    case 'mssql': case 'cql': return '0x' + hex
+    case 'oracle': return `HEXTORAW('${hex}')`
+    case 'duckdb': return `from_hex('${hex}')`
+    case 'bigquery': return `FROM_HEX('${hex}')`
+  }
+  return `'\\x${hex}'`
+}
+
+export function formatRows(fmt: CopyFormat, cols: ResultCol[], held: Cells, csv: Meta['config']['csv'], dialect: string, table = 'table_name'): string {
+  const names = cols.map((c) => c.name), rows = texts(held)
   const nl = csv.LineBreak || '\n', types = cols.map((x) => x.type ?? '')
   switch (fmt) {
-    case 'Plain': return plainText(rows)
+    case 'Plain': return plainText(held)
     // written by hand: an object would move integer-like column names ("2024") to the front
     case 'JSON': return rows.length ? `[\n${rows.map((r) => `  {\n${names.map((n, i) => `    ${JSON.stringify(n)}: ${JSON.stringify(r[i] ?? null)}`).join(',\n')}\n  }`).join(',\n')}\n]` : '[]'
     case 'HTML': return `<table>\n<tr>${names.map((n) => `<th>${esc(n)}</th>`).join('')}</tr>\n${rows.map((r) => `<tr>${r.map((v) => `<td>${v === null ? '' : esc(v)}</td>`).join('')}</tr>`).join('\n')}\n</table>`
     case 'Markdown Table': return [`| ${names.map(md).join(' | ')} |`, `| ${names.map(() => '---').join(' | ')} |`, ...rows.map((r) => `| ${r.map(md).join(' | ')} |`)].join('\n')
-    case 'CSV': return keepCopy(breaksKept(rows.map((r) => csvLine(r, csv, types)).join(nl)), rows)
-    case 'CSV with Header': return keepCopy(breaksKept([csvLine(names, csv), ...rows.map((r) => csvLine(r, csv, types))].join(nl)), [names, ...rows])
+    case 'CSV': return keepCopy(breaksKept(rows.map((r) => csvLine(r, csv, types)).join(nl)), held)
+    case 'CSV with Header': return keepCopy(breaksKept([csvLine(names, csv), ...rows.map((r) => csvLine(r, csv, types))].join(nl)), [names, ...held])
     case 'INSERT Statement': {
       const q = (id: string) => (dialect === 'mssql' ? '[' + id.replace(/]/g, ']]') + ']'
         : dialect === 'bigquery' ? '`' + id.replace(/\\/g, '\\\\').replace(/`/g, '\\`') + '`'
@@ -141,8 +161,10 @@ export function formatRows(fmt: CopyFormat, cols: ResultCol[], rows: Cells, csv:
       const bs = dialect === 'mysql' || dialect === 'mariadb' || dialect === 'clickhouse' || dialect === 'snowflake' || dialect === 'bigquery' || dialect === 'influxql' // these read \ as an escape, like db.Bind
       const lit = (v: string | null) => (v === null ? 'NULL' : (dialect === 'mssql' && /[^\0-\x7f]/.test(v) ? "N'" : "'") + (bs ? v.replace(/\\/g, '\\\\') : v).replace(/'/g, "''") + "'") // without the N, SQL Server reads the text in the database's code page
       const text = (v: string | null) => (dialect === 'bigquery' && v !== null ? "'" + v.replace(/[\\']/g, '\\$&').replace(/\n/g, '\\n').replace(/\r/g, '\\r') + "'" : lit(v)) // '' does not escape a quote there, and a string is one line
+      const value = (v: Cell, i: number) => (isRaw(v) ? (dialect === 'sqlite' ? `CAST(${bytesLit(dialect, v.$text)} AS TEXT)` : bytesLit(dialect, v.$text)) // X'…' alone is a BLOB there
+        : isBinCell(v) && BINARY.test(types[i]) ? bytesLit(dialect, v.slice(2)) : text(v))
       const set = names.map((_, i) => i).filter((i) => !cols[i].computed), at = set.length ? set : names.map((_, i) => i) // without the columns that an INSERT cannot set, unless there are no others
-      return rows.map((r) => `INSERT INTO ${q(table)} (${at.map((i) => q(names[i])).join(', ')}) VALUES (${at.map((i) => text(r[i])).join(', ')});`).join('\n')
+      return held.map((r) => `INSERT INTO ${q(table)} (${at.map((i) => q(names[i])).join(', ')}) VALUES (${at.map((i) => value(r[i], i)).join(', ')});`).join('\n')
     }
   }
 }

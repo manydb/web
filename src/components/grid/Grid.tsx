@@ -4,6 +4,7 @@ import { useVirtualizer } from '@tanstack/react-virtual'
 import { markOrder } from '../../utils/visible'
 import { ownWay } from '../../utils/bidi'
 import { clip, type ResultCol, type Sort, type Val } from '../../utils/api'
+import { cellText as rawShown, isRaw } from '../../utils/rawtext'
 import type { CellTarget } from './CellEditor'
 import { geomText } from '../../utils/geom'
 import { rowOrder } from '../../utils/results'
@@ -14,7 +15,7 @@ import { Icon } from '../shell/Icon'
 
 export { isNumeric } from './numeric'
 
-export type GridRow = { key: string; cells: (string | null)[]; state: 'clean' | 'new' | 'deleted'; geom?: Record<number, string> /* the text of the cells that hold a geometry, by column */ }
+export type GridRow = { key: string; cells: (string | null)[]; state: 'clean' | 'new' | 'deleted'; geom?: Record<number, string> /* the text of the cells that hold a geometry, by column */; notText?: number[] /* the columns that hold a text that is not UTF-8 */ }
 
 type Props = {
   columns: ResultCol[]
@@ -124,6 +125,7 @@ export const show = (v: Val | undefined, server: string | null): string | null =
   if (v === null) return null
   if (typeof v === 'string') return v
   if ('$expr' in v) return v.$expr
+  if (isRaw(v)) return rawShown(v)
   return v.$ === 'null' ? null : v.$ === 'default' ? 'DEFAULT' : ''
 }
 

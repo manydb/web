@@ -1,6 +1,8 @@
 // Pending grid changes (edits, deletes, new rows) and the /plan request they become. Pure, so it can be tested without a browser.
 // Rows are keyed 'r<index>' for a row the server returned and 'n<id>' for a new one. Query results use this; the table tab keeps its own PK-keyed copy.
 import type { Val } from './api'
+// @ts-ignore: node --test (web/test) needs the .ts extension that tsc refuses
+import { cellText, held, isRaw } from './rawtext.ts'
 
 export type Edits = Record<string, Record<string, Val>>
 export type Insert = { id: number; vals: Record<string, Val>; like?: string; from?: string; under?: string } // under = the key of the loaded row it stands under (the last row without it). Of a copy, for the types its text does not show: like = the document of the row behind it, from = the key of that row
@@ -157,14 +159,14 @@ export function onNewRows(p: Pend, columns: Col[], old: (string | null)[][], nex
 
 // dupVals: the values of a duplicated row. What the server fills by itself (an auto increment key) is left out;
 // any other key is copied, so sending fails until the user has changed it. A NULL stays NULL, but a field that doc (the
-// row's document, ResultData.docs) does not hold only reads as one: the copy must not get it.
-export function dupVals(columns: Col[], cells: (string | null)[], edited: Record<string, Val> | undefined, shown: (v: Val | undefined, server: string | null) => string | null, doc?: string): Record<string, Val> {
+// row's document, ResultData.docs) does not hold only reads as one: the copy must not get it. notText: the columns that hold a text that is not UTF-8.
+export function dupVals(columns: Col[], cells: (string | null)[], edited: Record<string, Val> | undefined, shown: (v: Val | undefined, server: string | null) => string | null, doc?: string, notText?: number[]): Record<string, Val> {
   const vals: Record<string, Val> = {}
   let has: object | undefined
   try { has = doc ? JSON.parse(doc) : undefined } catch { /* not a document */ }
   columns.forEach((c, i) => {
     if (c.auto) return
-    const v = shown(edited?.[c.name], cells[i] ?? null)
+    const v = held(edited?.[c.name], cells[i] ?? null, notText?.includes(i), shown)
     if (v === null && has && !Object.hasOwn(has, c.name) && !(edited && c.name in edited)) return
     vals[c.name] = v === null ? { $: 'null' } : v
   })
@@ -224,7 +226,7 @@ export function droppedEdits(rows: number, columns: string[]): string {
 // words are the terminal's (newerValues in internal/ui). was and now give the cells of a row by its key, before and after.
 export function newerValues(p: Pend, columns: Col[], was: (key: string) => (string | null)[] | undefined, now: (key: string) => (string | null)[] | undefined): string {
   const short = (v: string | null) => { const s = v === null ? 'NULL' : v.replace(/\s+/g, ' '), r = [...s]; return r.length > 40 ? r.slice(0, 39).join('') + '…' : s }
-  const text = (v: Val) => (v === null || typeof v !== 'object' ? short(v === null ? null : String(v)) : '$expr' in v ? short(String(v.$expr)) : v.$ === 'null' ? 'NULL' : v.$ === 'default' ? 'DEFAULT' : '')
+  const text = (v: Val) => (v === null || typeof v !== 'object' ? short(v === null ? null : String(v)) : isRaw(v) ? short(cellText(v)) : '$expr' in v ? short(String(v.$expr)) : v.$ === 'null' ? 'NULL' : v.$ === 'default' ? 'DEFAULT' : '')
   const out: string[] = []
   for (const k of new Set([...p.deletes, ...Object.keys(p.edits)])) {
     const a = was(k), b = now(k), gone = p.deletes.has(k)

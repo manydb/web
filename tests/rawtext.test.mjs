@@ -1,0 +1,45 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { formatRows, plainText, readClip } from '../src/utils/copy.ts'
+import { dupVals, newerValues } from '../src/utils/pending.ts'
+import { cellText, held, typedOver } from '../src/utils/rawtext.ts'
+
+const raw = { $text: '61ff62' }, shown = (v, server) => (v === undefined ? server : v === null || v.$ === 'null' ? null : typeof v === 'string' ? v : 'other')
+
+test('engine#1128: a copied row holds the bytes of a text that is not UTF-8', () => {
+  const cols = [{ name: 'id', auto: true }, { name: 'bad' }, { name: 'looks' }, { name: 'n' }], cells = ['1', '\\x61ff62', '\\x61ff62', null]
+  assert.deepEqual(dupVals(cols, cells, undefined, shown, undefined, [1]), { bad: raw, looks: '\\x61ff62', n: { $: 'null' } })
+  assert.deepEqual(dupVals(cols, cells, { bad: 'typed', looks: raw }, shown, undefined, [1]), { bad: 'typed', looks: raw, n: { $: 'null' } })
+  assert.deepEqual(held({ $: 'null' }, '\\x61ff62', true, shown), null)
+})
+
+test('engine#1128: it is copied as \\x and hex digits, and the own paste has the bytes', () => {
+  const cols = [{ name: 'a' }, { name: 'b' }], rows = [[raw, 'é']]
+  for (const [fmt, want] of [['Plain', '\\x61ff62\té'], ['CSV', '\\x61ff62,é'], ['JSON', '"a": "\\\\x61ff62"'], ['HTML', '<td>\\x61ff62</td><td>é</td>'], ['Markdown Table', '| \\x61ff62 | é |'],
+    ['INSERT Statement', "VALUES (CAST(X'61ff62' AS TEXT), 'é');"]]) assert.ok(formatRows(fmt, cols, rows, {}, 'sqlite').includes(want), fmt) // TestCopyOfTextThatIsNotUTF8 in internal/ui
+  assert.deepEqual(readClip(plainText(rows)), rows)
+  assert.deepEqual(readClip(formatRows('CSV', cols, rows, {}, 'sqlite')), rows)
+  assert.deepEqual(readClip(plainText([[raw]])), [[raw]])
+})
+
+test('INSERT Statement writes the bytes of a binary column, and a text that only reads like them as text', () => {
+  const insert = (dialect, type, v) => formatRows('INSERT Statement', [{ name: 'c', type }], [[v]], {}, dialect, 't').replace(/^.* VALUES \((.*)\);$/, '$1')
+  assert.equal(insert('sqlite', 'BLOB', '\\x00ff'), "X'00ff'")
+  assert.equal(insert('mysql', 'varbinary(8)', '\\x00ff'), "X'00ff'")
+  assert.equal(insert('mssql', 'varbinary', '\\x00ff'), '0x00ff')
+  assert.equal(insert('postgres', 'bytea', '\\x00ff'), "'\\x00ff'")
+  assert.equal(insert('sqlite', 'TEXT', '\\x00ff'), "'\\x00ff'")
+  assert.equal(insert('clickhouse', 'String', raw), "X'61ff62'")
+})
+
+test('hex digits typed over such a text are the bytes of a text', () => {
+  assert.deepEqual(typedOver(raw, '\\x61ff63'), { $text: '61ff63' })
+  assert.equal(typedOver(raw, '\\x6162'), 'ab')
+  assert.deepEqual(typedOver(raw, '\\x5c78'), { $text: '5c78' }) // the text \x: as a string the server would read it as digits
+  assert.equal(typedOver(raw, '\\x6'), '\\x6') // the server says what is wrong with it
+  assert.equal(typedOver(raw, 'plain'), 'plain')
+  assert.equal(typedOver('text', '\\x61ff63'), '\\x61ff63')
+  assert.equal(cellText(raw), '\\x61ff62')
+  const p = { edits: { r0: { b: raw } }, deletes: new Set(), inserts: [] }
+  assert.match(newerValues(p, [{ name: 'id', pk: true }, { name: 'b' }], () => ['1', 'x'], () => ['1', 'y']), /yours is \\x61ff62$/)
+})
