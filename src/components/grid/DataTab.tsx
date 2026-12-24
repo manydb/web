@@ -334,7 +334,7 @@ export function DataTab({ sid, info, meta, obj, notify, active, initFilters, aga
     else { setEdits((e) => Object.fromEntries(Object.entries(e).filter(([k]) => keyed.byKey.has(k)))); setDeletes((d) => new Set([...d].filter((k) => keyed.byKey.has(k)))) }
     const src = moveSources(inserts, (k) => (keyed.hasKey && keyed.byKey.has(k) ? k : undefined))
     if (src.lost) setInserts(src.inserts)
-    const noCol = info.caps.Document ? [] : goneColumns({ edits, deletes, inserts }, [...res.columns.map((c) => c.name), ...hidden]) // a document may just lack the field; a copied row has the hidden columns too
+    const noCol = info.caps.Document ? [] : goneColumns({ edits, deletes, inserts }, [...res.columns.map((c) => c.name), ...hidden, ...(cols.data ?? []).filter((c) => c.Invisible).map((c) => c.Name)]) // a document may just lack the field; a copied row has the hidden and INVISIBLE columns too
     if (noCol.length) { setEdits((e) => withoutColumns(e, noCol)); setInserts((l) => l.map((n) => ({ ...n, vals: withoutColumns({ v: n.vals }, noCol).v ?? {} }))) }
     if (gone || src.lost || noCol.length) { hist.current = []; undone.current = [] }
     if (src.lost) notify(lostSources(src.lost))
@@ -455,14 +455,15 @@ export function DataTab({ sid, info, meta, obj, notify, active, initFilters, aga
   const nMarked = marked.size ? rows.reduce((n, r) => n + (marked.has(r.key) ? 1 : 0), 0) : 0 // of the rows that are there: a new row that was taken back keeps no mark
   const duplicate = async () => {
     if (!picked.length || !res) return
-    // with hidden columns, or without its documents, the page does not have the whole of a loaded row: it is read again, or the copy would lack
+    // with hidden or INVISIBLE columns, or without its documents, the page does not have the whole of a loaded row: it is read again, or the copy would lack
     // values or their types
     const get = await wholes(picked); if (!get) return
     const cellsOf = (r: GridRow) => r.cells.map((_, i) => get(r, i))
     const loaded = picked.filter((r) => r.state !== 'new'), whole = new Map<string, { vals: Insert['vals']; like?: string }>()
-    if ((hidden.length || res.docsLeft) && loaded.length) {
+    const invisible = cols.data?.some((c) => c.Invisible) // SELECT * leaves them out: they are read by name
+    if ((hidden.length || invisible || res.docsLeft) && loaded.length) {
       try {
-        const full = await api<ResultData>('POST', `${base}/rows`, { ref: obj, filters, sort, columns: [], limit, offset })
+        const full = await api<ResultData>('POST', `${base}/rows`, { ref: obj, filters, sort, columns: invisible ? cols.data!.map((c) => c.Name) : [], limit, offset })
         if (full.resultId) beacon(`/sessions/${sid}/results/${full.resultId}`)
         const at = wholeRows(res.columns, loaded.map(cellsOf), full), rest = full.columns.map((c) => ({ ...c, auto: c.auto || res.columns.some((s) => s.name === c.name) })) // auto: not taken from here
         if (at.includes(-1)) return notify('Not duplicated: a row is not the same on the server any more. Reload the table')
