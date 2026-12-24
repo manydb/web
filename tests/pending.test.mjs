@@ -1,7 +1,7 @@
 // Run: node --test tests/pending.test.mjs
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { droppedEdits, elements, sameElement, emptyPend, goneColumns, pendCount, withoutColumns, pendOf, setEdit, editedMap, leftOver, savedPart, deleteOrder, onNewRows, rowsMoved, toggleDelete, dupVals, wholeRows, insertsBody, planBody, rowsAway, selectedRows, takeStep, discardQuestion } from '../src/utils/pending.ts'
+import { besideCell, madeNote, droppedEdits, elements, sameElement, emptyPend, goneColumns, pendCount, withoutColumns, pendOf, setEdit, editedMap, leftOver, savedPart, deleteOrder, onNewRows, rowsMoved, toggleDelete, dupVals, wholeRows, insertsBody, planBody, rowsAway, selectedRows, takeStep, discardQuestion } from '../src/utils/pending.ts'
 
 const cols = [{ name: 'id', pk: true }, { name: 'name' }]
 const cells = [['1', 'a'], ['2', null]]
@@ -173,6 +173,14 @@ test('rowsMoved: a row is its primary key, also after the key itself or its neig
   // deleted, and its key taken by a new row: not the same row
   assert.equal(rowsMoved(cols, old, old, { ...emptyPend(), deletes: new Set(['r1']) })('r1'), undefined)
   assert.equal(rowsMoved(cols, old, old, { ...emptyPend(), edits: { r1: { id: { $: 'default' } } } })('r1'), undefined) // nobody knows its key
+})
+
+test('a generated column takes no value and Tab passes it over', () => {
+  const c = [{ name: 'id', pk: true }, { name: 'sum', made: true }, { name: 'name' }, { name: 'up', made: true }]
+  assert.match(madeNote(c[1]), /^sum is a generated column/)
+  assert.equal(madeNote(c[0]) + madeNote(undefined), '')
+  assert.deepEqual([besideCell(c, 0, 0, 1), besideCell(c, 0, 2, 1), besideCell(c, 1, 2, -1), besideCell(c, 1, 0, -1)], [{ r: 0, c: 2 }, { r: 1, c: 0 }, { r: 1, c: 0 }, { r: 0, c: 2 }])
+  assert.deepEqual(besideCell(cols, 0, 1, 1), { r: 1, c: 0 })
 })
 
 test('a staged change stays on an element of a list only while its place holds the same element', () => {

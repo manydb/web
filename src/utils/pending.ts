@@ -5,7 +5,7 @@ import type { Val } from './api'
 export type Edits = Record<string, Record<string, Val>>
 export type Insert = { id: number; vals: Record<string, Val>; like?: string; from?: string } // of a copy, for the types its text does not show: like = the document of the row behind it, from = the key of that row
 export type Pend = { edits: Edits; deletes: Set<string>; inserts: Insert[] }
-type Col = { name: string; pk?: boolean; auto?: boolean }
+type Col = { name: string; pk?: boolean; auto?: boolean; made?: boolean }
 
 export const emptyPend = (): Pend => ({ edits: {}, deletes: new Set(), inserts: [] })
 // pendOf is the pending state of result id: its own, or the one empty state all unchanged results share. It has to be
@@ -30,6 +30,20 @@ export function editedMap(p: Pend): Edits {
   const m: Edits = { ...p.edits }
   for (const n of p.inserts) m['n' + n.id] = n.vals
   return m
+}
+
+// madeNote says why the cells of a generated column take no value, '' for any other column (Grid.fixed in the engine's internal/ui)
+export const madeNote = (c: Col | undefined) => (c?.made ? `${c.name} is a generated column: the server computes its value from the others` : '')
+
+// besideCell is the cell that Tab goes to from (r, c), and Shift+Tab with -1: at the ends of a row the neighbouring one, and never a
+// generated column. The row may be one that is not there.
+export function besideCell(columns: Col[], r: number, c: number, move: 1 | -1): { r: number; c: number } {
+  for (let n = 0; n < columns.length; n++) {
+    c += move
+    if (c >= columns.length) { c = 0; r++ } else if (c < 0) { c = columns.length - 1; r-- }
+    if (!columns[c].made) break
+  }
+  return { r, c }
 }
 
 // selectedRows: the rows a row action works on. The rows marked with their boxes when there are any (any rows of the page, in the order

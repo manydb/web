@@ -39,7 +39,7 @@ import { foldedIndexes, loadHashes, saveHashes, stmtHash } from '../../utils/fol
 import { sensitive } from '../../utils/workspaces'
 import { ItemMenu } from '../grid/ItemMenu'
 import { cellMatches, findNext as findCell, replaceIn } from '../../utils/gridfind'
-import { deleteOrder, discardQuestion, dupVals, editedMap, emptyPend, leftOver, lostSources, onNewRows, rowsMoved, pendCount, pendOf, planBody, rowNo, rowsAway, savedPart, setEdit, toggleDelete, takeStep, selectedRows, rowsText, type Step, type Pend } from '../../utils/pending'
+import { besideCell, deleteOrder, discardQuestion, dupVals, editedMap, emptyPend, leftOver, lostSources, madeNote, onNewRows, rowsMoved, pendCount, pendOf, planBody, rowNo, rowsAway, savedPart, setEdit, toggleDelete, takeStep, selectedRows, rowsText, type Step, type Pend } from '../../utils/pending'
 import { CellEditor, type CellTarget } from '../grid/CellEditor'
 import { ExplainDialog } from './ExplainDialog'
 import { atLimit } from '../../utils/cutlist'
@@ -625,8 +625,7 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
     if (!cur) return
     const ri = gridRows.findIndex((r) => r.key === from.row), ci = ids.indexOf(from.col)
     if (ri < 0 || ci < 0) return
-    let r = ri, c = ci + move
-    if (c >= cur.columns.length) { c = 0; r++ } else if (c < 0) { c = cur.columns.length - 1; r-- }
+    const { r, c } = besideCell(cur.columns, ri, ci, move)
     const row = gridRows[r]
     if (!row) return
     goTo(row.key, c)
@@ -816,7 +815,7 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
     if (picked.some((r) => r.state !== 'clean') && blocked()) return // a new row, or a mark that is taken back, may be on its way
     change((p) => toggleDelete(p, ...picked.map((r) => r.key))); if (sel?.[0] === 'n') setSel(null)
   }
-  const setValue = () => { if (!canEdit || !live.length) return notify('Select a row first'); setToSet({ of: cur?.n, rows: live.map((r) => r.key), col: Math.min(colRef.current, ids.length - 1) }) }
+  const setValue = () => { if (!canEdit || !live.length) return notify('Select a row first'); const made = madeNote(cur?.columns[Math.min(colRef.current, ids.length - 1)]); if (made) return notify(made); setToSet({ of: cur?.n, rows: live.map((r) => r.key), col: Math.min(colRef.current, ids.length - 1) }) }
   const step = (from: Step[], to: Step[], none: string) => { if (blocked()) return; const p = takeStep(from, to, rid, P); if (!p) return notify(none); setPends((m) => ({ ...m, [rid]: p })) }
   const undo = () => step(hist.current, undone.current, 'Nothing to undo')
   const redo = () => step(undone.current, hist.current, 'Nothing to redo')
@@ -943,7 +942,7 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
     goTo(gridRows[hit.r].key, hit.c)
   }
   const replaceCell = (r: GridRow, ci: number, f: FindState, into: Pend) => {
-    if (r.state === 'deleted') return null
+    if (r.state === 'deleted' || cur!.columns[ci].made) return null
     const v = cellVal(r, ci), out = v === null ? null : replaceIn(v, f, f.replace)
     return out === null ? null : setEdit(into, r.key, cur!.columns[ci].name, out)
   }
@@ -986,7 +985,7 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
             <Boundary name="The editor of this cell" note={KEPT} dialog onClose={() => setCell(null)}>
             {cell && (() => {
               const r = gridRows.find((x) => x.key === cell.row), ci = ids.indexOf(cell.col), name = cur.columns[ci]?.name
-              return r && ci >= 0 ? <CellEditor key={cell.id} col={name} readOnly={cell.readOnly || !canEdit} value={show(edited[r.key]?.[name], r.cells[ci])}
+              return r && ci >= 0 ? <CellEditor key={cell.id} col={name} readOnly={cell.readOnly || !canEdit || cur.columns[ci].made} note={canEdit ? madeNote(cur.columns[ci]) : undefined} value={show(edited[r.key]?.[name], r.cells[ci])}
                 imagePreview={cfg<boolean>(meta, 'table', 'imagePreview', true) !== false} decodeSpatial={cfg<boolean>(meta, 'table', 'decodeSpatial', true) !== false}
                 onDone={(v, move) => { setCell(null); if (v !== undefined) { if (canEdit) onEditCell(cell.row, name, v); else notify(NO_EDIT) } if (move && canEdit) nextCell(cell, move) }} /> : null
             })()}
