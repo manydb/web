@@ -246,6 +246,8 @@ export type ResultData = {
   shown?: Shown // the text of the cells that hold a geometry (utils/geom.ts)
   docsLeft?: boolean // docs was left out, because it is large: ask for it with onlyDocs
   hasRows: boolean; message?: string; durationMs: number; truncated: boolean; editable: boolean
+  next?: string; prev?: string // a table page: how the server finds the page after it and the one before (Place.beside)
+  walked?: { offset: number; more: boolean } // the page was found that way: how many rows are before it, and whether any follow
   unordered?: string // a table page without a fixed order: what to tell the user
   pageSort?: string // a table page that is sorted only by itself, because the server cannot sort by that column: what to tell the user
   table?: { schema: string; name: string; pk: string[]; rest?: boolean; named?: string } // exec results: the table an editable SELECT reads; rest: it has columns that are not in the result; named: the SELECT with the schema of the table written out

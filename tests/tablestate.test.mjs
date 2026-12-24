@@ -25,4 +25,7 @@ test('a refused sort goes back to the order of the rows on screen, or to none', 
   assert.deepEqual(sortBack(now, { sort: by('usage'), filters: { Filters: [{ Column: 'host' }], Or: false }, limit: 300, offset: 0 }), { sort: [], offset: 0 }) // it worked only with that filter
   assert.equal(sortBack(now, { sort: by('usage'), filters: f, limit: 300, offset: 0 }), null) // it worked: something else is wrong
   assert.equal(sortBack({ ...now, sort: [] }, null), null)
+  const walked = { sort: by('id'), filters: f, limit: 300, offset: 600, beside: 'k' } // a page that was found by a key is found by it again
+  assert.deepEqual(sortBack(now, walked), { sort: by('id'), offset: 600, beside: 'k' })
+  assert.deepEqual(sortBack(now, { ...walked, limit: 100 }), { sort: by('id'), offset: 0 })
 })
