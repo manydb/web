@@ -1,7 +1,7 @@
 // Export a table, query result or selection to a file.
 import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { api, download, exportFormats, qs, saveBlob, sqlStructure, watchJob, type Column, type FilterSet, type Meta, type ObjRef } from '../../utils/api'
+import { api, download, exportFormats, exportSaved, qs, saveBlob, sqlStructure, watchJob, type Column, type FilterSet, type Meta, type ObjRef } from '../../utils/api'
 import { enterSubmits } from '../../utils/forms'
 import { CHECK, FIELD, HINT, LABEL } from './form'
 import { Dialog } from '../shell/Dialogs'
@@ -43,6 +43,7 @@ export function ExportDialog({ sid, dialect, source, onClose, notify }: { sid: s
   const go = async () => {
     setBusy(true); setErr(''); askNotify()
     try {
+      let cut = 0
       const body = {
         mode: source.mode === 'query' ? 'query' : page ? 'page' : 'table', format, gzip: gzip && !BINARY.has(format),
         structure: structure && format === 'sql' && table, drop: drop && format === 'sql' && table, columns: source.columns, invisible: table && !page && invisible, filename: name.trim() || undefined, fileName: name.trim() || undefined,
@@ -62,9 +63,9 @@ export function ExportDialog({ sid, dialect, source, onClose, notify }: { sid: s
         saveBlob(f.blob, f.name)
       } else {
         const f = await download(`/sessions/${sid}/export`, body)
-        saveBlob(f.blob, f.name)
+        saveBlob(f.blob, f.name); cut = f.cut
       }
-      notify('Export saved'); desktopNotify('Export finished'); onClose()
+      notify(exportSaved(cut)); desktopNotify('Export finished'); onClose()
     } catch (e) { if (!abort.current?.signal.aborted) { setErr(msg(e)); setBusy(false); setRows(null) } }
   }
   return (
