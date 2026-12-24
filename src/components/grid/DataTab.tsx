@@ -621,7 +621,7 @@ export function DataTab({ sid, info, meta, obj, notify, active, initFilters, ini
     goTo(row.key, c)
     openAt({ row: row.key, col: res.columns[c].name, readOnly: !res.editable || row.state === 'deleted' })
   }
-  const clipRows = async (csv?: { Delimiter: string; Quote: string }) => { // clipboard text -> rows of cells
+  const clipRows = async (csv?: Meta['config']['csv']) => { // clipboard text -> rows of cells
     try { return readClip(await navigator.clipboard.readText(), csv) } catch { notify('The browser did not allow reading the clipboard'); return [] }
   }
   const asVal = (v: string | null): Val => (v === null ? { $: 'null' } : v)

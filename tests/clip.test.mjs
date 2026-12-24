@@ -12,7 +12,8 @@ for (const c of copies) test('copy: ' + c.name, () => {
   assert.equal(plainText(c.rows), c.text)
   assert.deepEqual(parseClip(c.text, csv), c.rows)
   assert.deepEqual(parseClip(c.text), c.rows)
-  assert.deepEqual(parseClip(formatRows('CSV', c.rows[0].map(() => ({ name: 'a' })), c.rows, csv, 'postgres'), csv), c.rows.map((r) => r.map((v) => v ?? ''))) // CSV has no NULL of its own
+  for (const NullAs of ['NULL', '\\N']) { const set = { ...csv, NullAs }; assert.deepEqual(parseClip(formatRows('CSV', c.rows[0].map(() => ({ name: 'a' })), c.rows, set, 'postgres'), set), c.rows) }
+  assert.deepEqual(parseClip(formatRows('CSV', c.rows[0].map(() => ({ name: 'a' })), c.rows, csv, 'postgres'), csv), c.rows.map((r) => r.map((v) => v ?? ''))) // without null_as CSV has no NULL
 })
 for (const c of pastes) test('paste: ' + c.name, () => {
   assert.deepEqual(parseClip(c.text, { ...csv, ...c.csv }), c.rows)

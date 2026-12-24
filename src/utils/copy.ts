@@ -15,14 +15,14 @@ export const unclipCell = (s: string) => (s[0] === "'" && FORMULA.test(s) ? s.sl
 
 // A row as the CSV export writes it: NULL is null_as, a number of a column with decimals gets the decimal separator (export.CSVDecimal). types is
 // missing for the line of names. The same rule as export.CSVField: quote_mode "always" quotes every non-empty field, otherwise only fields that need it,
-// here also one with a tab, or the text would read as tab separated
+// here also, for a paste, one with a tab, or the text would read as tab separated, and a text that is the word for NULL (null_as)
 const DECIMALS = /numeric|decimal|number|money|float|double|real/i
 const csvLine = (cells: (string | null)[], c: Meta['config']['csv'], types?: string[]) => {
   const q = c.Quote || '"', d = c.Delimiter || ','
   if (cells.length === 1 && !(cells[0] ?? c.NullAs)) return q + q // an empty line is no row when it is read again
   return cells.map((v, i) => {
     const t = v === null ? c.NullAs ?? '' : c.Decimal && DECIMALS.test(types?.[i] ?? '') && isNumber(v) ? v.replace('.', c.Decimal) : clipCell(v)
-    return (c.QuoteMode === 'always' && t !== '') || t.includes(d) || t.includes(q) || /[\t\r\n]/.test(t) ? q + t.split(q).join(q + q) + q : t
+    return (c.QuoteMode === 'always' && t !== '') || t.includes(d) || t.includes(q) || /[\t\r\n]/.test(t) || (v !== null && t !== '' && t === c.NullAs) ? q + t.split(q).join(q + q) + q : t
   }).join(d)
 }
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -33,7 +33,7 @@ const md = (s: string | null) => (s ?? 'NULL').replace(/\|/g, '\\|').replace(/\r
 let last: { text: string; cells: Cells } | null = null
 const norm = (s: string) => s.replace(/\r\n/g, '\n').replace(/\n$/, '') // a clipboard may change the line breaks
 export function keepCopy(text: string, cells: Cells): string { last = { text: norm(text), cells }; return text }
-export const readClip = (text: string, rows?: Pick<Meta['config']['csv'], 'Delimiter' | 'Quote'>): Cells => (last && norm(text) === last.text ? last.cells : parseClip(text, rows))
+export const readClip = (text: string, rows?: Pick<Meta['config']['csv'], 'Delimiter' | 'Quote' | 'NullAs'>): Cells => (last && norm(text) === last.text ? last.cells : parseClip(text, rows))
 
 // withoutHeader leaves out a first row that is the names of the grid's first columns: the header line of "CSV with Header" is not a row to insert.
 // The rule of the terminal (PasteRows and isHeader in internal/ui/grid.go); one row alone is always data.
@@ -82,8 +82,9 @@ function tabbed(s: string, delim: string, quote: string): boolean {
 }
 
 // split reads fields that stand between separators and rows that stand between line breaks. A field quoted as a whole is unquoted; a quote
-// inside a field is text. In tab separated text NULL without quotes is null.
-function split(s: string, sep: string, quote: string): Cells {
+// inside a field is text. word without quotes is null, if there is such a word: both programs copy it like that, and a text that is the same word
+// with quotes.
+function split(s: string, sep: string, quote: string, word?: string): Cells {
   const recs: Cells = []
   let rec: (string | null)[] = []
   for (let i = 0; ;) {
@@ -94,7 +95,7 @@ function split(s: string, sep: string, quote: string): Cells {
       if (end > i && s[end] === '\n' && s[end - 1] === '\r') end--
     }
     const text = q ? q.text : s.slice(i, end)
-    rec.push(!q && text === 'NULL' && sep === '\t' ? null : unclipCell(text))
+    rec.push(!q && word && text === word ? null : unclipCell(text))
     if (end === s.length) return [...recs, rec]
     if (s.startsWith(sep, end)) { i = end + sep.length; continue }
     recs.push(rec); rec = []
@@ -106,7 +107,7 @@ function split(s: string, sep: string, quote: string): Cells {
 // that both are tested with. It is tab separated (spreadsheets, Copy rows of both programs), every line a row. rows is given for a paste of
 // rows, with the [csv] settings: text without a tab between two fields is CSV then, when every line has the same number of fields, two at
 // least. Otherwise it is one value per line: a comma in a name must not split it.
-export function parseClip(text: string, rows?: Pick<Meta['config']['csv'], 'Delimiter' | 'Quote'>): Cells {
+export function parseClip(text: string, rows?: Pick<Meta['config']['csv'], 'Delimiter' | 'Quote' | 'NullAs'>): Cells {
   // When every line break is \r\n, the clipboard may have made them so (Windows). With a bare \n among them nobody touched them, and a \r\n
   // inside a value is data.
   const s = (bareBreak(text) ? text : text.replace(/\r\n/g, '\n')).replace(/\r?\n$/, '')
@@ -114,10 +115,10 @@ export function parseClip(text: string, rows?: Pick<Meta['config']['csv'], 'Deli
   const blank = (r: (string | null)[]) => r.length === 1 && r[0] === ''
   const delim = rows?.Delimiter || ',', quote = rows?.Quote || '"'
   if (rows && !tabbed(s, delim, quote)) {
-    const recs = split(s, delim, quote).filter((r) => !blank(r))
+    const recs = split(s, delim, quote, rows.NullAs).filter((r) => !blank(r))
     if (recs.length && recs[0].length > 1 && recs.every((r) => r.length === recs[0].length)) return recs
   }
-  const recs = split(s, '\t', '"')
+  const recs = split(s, '\t', '"', 'NULL')
   if (recs.some((r) => r.length > 1)) while (blank(recs[recs.length - 1])) recs.pop() // of one column they are empty values, after several columns they are no rows
   return recs
 }
