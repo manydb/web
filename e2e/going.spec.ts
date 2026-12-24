@@ -151,3 +151,47 @@ test('coming back to a link by the browser\'s Back shows the tab it opened, and 
   await expect(page.getByRole('tab', { name: 'customers' }).first()).toHaveAttribute('aria-selected', 'true')
   await expect(page.getByRole('tab', { name: 'customers' })).toHaveCount(2)
 })
+
+test('a tab that was opened with a filter comes back with the filter it was left with', async ({ page }) => {
+  await page.goto('/')
+  await connect(page, 'locked')
+  await shows(page, 'locked')
+  const workspace = page.url(), people = page.getByRole('tab', { name: 'customers' }), grid = page.getByRole('grid', { name: 'Table data' }), cell = (name: string) => grid.getByRole('gridcell', { name, exact: true })
+  // follow a foreign key: customer 3
+  await item(page, 'orders').click()
+  await grid.getByRole('row').filter({ has: page.getByRole('gridcell', { name: '2026-02-01', exact: true }) }).getByRole('gridcell').nth(1).click()
+  await page.keyboard.press('Control+d'); await page.keyboard.press('o')
+  await expect(people).toHaveAttribute('aria-selected', 'true')
+  await expect(cell('Cy')).toBeVisible()
+  await expect(cell('Ann')).toHaveCount(0)
+  await page.reload() // as it was opened
+  await expect(cell('Cy')).toBeVisible()
+  await expect(cell('Ann')).toHaveCount(0)
+
+  await page.getByRole('button', { name: 'Clear all', exact: true }).click()
+  await expect(cell('Ann')).toBeVisible()
+  await page.reload()
+  await expect(people).toHaveAttribute('aria-selected', 'true')
+  await expect(cell('Ann')).toBeVisible()
+  await page.goto('/api/meta'); await page.goBack() // away and back
+  await expect(cell('Ann')).toBeVisible()
+  await page.goBack(); await expect(page.getByRole('button', { name: /^Connect to / }).first()).toBeVisible() // the start page, without loading the page anew
+  await page.goForward()
+  await expect(cell('Ann')).toBeVisible()
+
+  // a link's filter is where its tab starts; Back to it shows the tab as it was left, and the link followed anew asks for its rows
+  const link = `${workspace}/t/-/customers?filter=${encodeURIComponent(JSON.stringify({ Filters: [{ Column: 'name', Op: '=', Value: 'Bob' }] }))}`
+  await page.goto(link)
+  await expect(people).toHaveCount(2)
+  await expect(cell('Bob')).toBeVisible()
+  await expect(cell('Ann')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Clear all', exact: true }).click()
+  await expect(cell('Ann')).toBeVisible()
+  await page.goto('/api/meta'); await page.goBack()
+  await expect(cell('Ann')).toBeVisible()
+  await expect(people).toHaveCount(2)
+  await page.goto('/api/meta'); await page.goto(link)
+  await expect(people).toHaveCount(3)
+  await expect(cell('Bob')).toBeVisible()
+  await expect(cell('Ann')).toHaveCount(0)
+})

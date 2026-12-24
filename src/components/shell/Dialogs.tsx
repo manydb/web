@@ -176,7 +176,7 @@ export function PlanDialog({ sid, plan, onClose, before, onApplied, onFailed }: 
       if (await askMatch(`Send ${n} statement${n === '1' ? '' : 's'}? ${plan.ask} Type ${n} to confirm`, n, onPlace(sid, plan.schema)) === null) return
     }
     if (before && !(await before())) return
-    try { await apply(plan.planId, password) } catch (e) { setErr(saveFailed(e)); onFailed?.(e); return }
+    try { await apply(plan.planId, password) } catch (e) { setErr(saveFailed(e, plan.statements)); onFailed?.(e); return }
     sent()
     onApplied()
   }

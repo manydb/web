@@ -9,6 +9,8 @@ import { Select } from '../shell/Select'
 import { ACTIONS, ROW, msg } from '../shell/ui'
 import { MigrationDialog, type Migration } from './MigrationDialog'
 
+const NONE = 'No differences: the two schemas have the same structure.' // an older engine does not say what it did not compare
+
 export function SchemaDiffDialog({ sid, info, onPlan, onClose, notify }: { sid: string; info: SessionInfo; onPlan: (p: Plan) => void; onClose: () => void; notify: (m: string) => void }) {
   const hasSchemas = !!info.caps.Schemas
   const q = useQuery({ queryKey: ['schemas', sid], queryFn: () => api<{ schemas: string[]; current: string }>('GET', `/sessions/${sid}/schemas`), gcTime: 0, enabled: hasSchemas })
@@ -25,13 +27,13 @@ export function SchemaDiffDialog({ sid, info, onPlan, onClose, notify }: { sid: 
     setBusy(what); setErr(''); setSame('')
     try {
       if (what === 'plan') {
-        const p = await api<Plan>('POST', `/sessions/${sid}/tools/schema-diff`, body)
+        const p = await api<Plan & { same?: string }>('POST', `/sessions/${sid}/tools/schema-diff`, body)
         if (p.statements.length) { onClose(); onPlan({ ...p, schema: body.From || undefined }); return }
-        setSame('No differences: the two schemas have the same structure.')
+        setSame(p.same ?? NONE)
       } else {
-        const m = await api<Migration & { empty?: boolean }>('POST', `/sessions/${sid}/tools/migration`, { ...body, Drops: drops })
+        const m = await api<Migration & { empty?: boolean; same?: string }>('POST', `/sessions/${sid}/tools/migration`, { ...body, Drops: drops })
         if (!m.empty) setMig(m)
-        else setSame(m.kept.length ? `Nothing to migrate: only ${m.kept.join(', ')} would go, and dropping tables is off.` : 'No differences: the two schemas have the same structure.')
+        else setSame(m.kept.length ? `Nothing to migrate: only ${m.kept.join(', ')} would go, and dropping tables is off.` : m.same ?? NONE)
       }
     } catch (e) { setErr(msg(e)) }
     setBusy('')
@@ -39,7 +41,7 @@ export function SchemaDiffDialog({ sid, info, onPlan, onClose, notify }: { sid: 
   if (mig) return <MigrationDialog sid={sid} migration={mig} onBack={() => setMig(null)} onClose={onClose} notify={notify} />
   return (
     <Dialog title="Schema diff" onClose={onClose}>
-      <p className={INTRO}>Plans the statements that make the first schema look like the second: tables, columns, indexes and foreign keys. You see them before anything is sent or saved.</p>
+      <p className={INTRO}>Plans the statements that make the first schema look like the second: tables, columns, indexes, keys, CHECK constraints and enum types. Other objects that differ are named. You see them before anything is sent or saved.</p>
       {(q.error || targets.error) && <div className="text-del">{msg(q.error ?? targets.error)}</div>}
       {!hasSchemas && targets.data && !others.length && <div className="text-ink-2">{info.driver} has no schemas to compare. Save another {info.driver} connection to compare the two databases.</div>}
       {hasSchemas && <div className={ROW}><label className={LABEL}>Change schema</label><Select className={FIELD} placeholder="Pick a schema" aria-label="From schema" value={from} onChange={setFrom} options={schemas} /></div>}
