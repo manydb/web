@@ -9,7 +9,6 @@ import { ACTIONS, ROW, msg } from '../shell/ui'
 import { Icon } from '../shell/Icon'
 import { enterSubmits } from '../../utils/forms'
 
-const SYSTEM_SCHEMA = /^(information_schema|pg_.*|mysql|performance_schema|sys|system|INFORMATION_SCHEMA)$/
 const at = (schema: string, name: string) => schema + '\u0000' + name
 
 function SchemaTables({ sid, schema, picked, toggle, all }: { sid: string; schema: string; picked: Set<string>; toggle: (k: string[], on: boolean) => void; all: boolean }) {
@@ -32,7 +31,8 @@ const BINARY = new Set(['xlsx', 'parquet'])
 export function MultiExportDialog({ sid, info, initial, onClose, notify }: { sid: string; info: SessionInfo; initial: { Schema: string; Name: string }[]; onClose: () => void; notify: (m: string) => void }) {
   const meta = useQuery({ queryKey: ['meta'], queryFn: () => api<Meta>('GET', '/meta'), staleTime: Infinity }).data
   const sch = useQuery({ queryKey: ['schemas', sid, info.database], queryFn: () => api<{ schemas: string[] | null }>('GET', `/sessions/${sid}/schemas`), enabled: info.caps.Schemas, gcTime: 0 })
-  const schemas = info.caps.Schemas ? (sch.data?.schemas ?? [info.schema]).filter((n) => meta?.config.sidebar.LoadSystemSchemas || n === info.schema || !SYSTEM_SCHEMA.test(n)) : ['']
+  // the server's own schemas are not in the answer's list: one is here only when it is open, or has a table that was marked
+  const schemas = info.caps.Schemas ? [...new Set([...(sch.data?.schemas ?? []), info.schema, ...initial.map((o) => o.Schema)])] : ['']
   const [picked, setPicked] = useState<Set<string>>(new Set(initial.map((o) => at(o.Schema, o.Name))))
   const [open, setOpen] = useState<Set<string>>(new Set(initial.length ? initial.map((o) => o.Schema) : [info.caps.Schemas ? info.schema : '']))
   const [format, setFormat] = useState('csv'), [gzip, setGzip] = useState(false), [structure, setStructure] = useState(false), [invisible, setInvisible] = useState(false)
