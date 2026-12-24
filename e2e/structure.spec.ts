@@ -18,6 +18,13 @@ test.afterEach(async ({ page }) => { // the server holds a limited number of ses
   }).catch(() => {})
 })
 
+// Preview changes alone does not tell: it is off as well while the page asks what becomes of a draft
+async function noDraft(page: Page) {
+  await expect(page.getByText('Edit a cell to start a change.')).toBeVisible()
+  await expect(button(page, 'Preview changes')).toBeDisabled()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+}
+
 test('Reload reads the columns again and asks before it drops a draft; a rename takes the tab along', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('button', { name: /^Connect to / }).nth(3).click() // shop, the last by name
@@ -54,7 +61,7 @@ test('Reload reads the columns again and asks before it drops a draft; a rename 
   await expect(page.getByRole('tab', { name: /^moved/ })).toBeVisible()
   await expect(item(page, 'moved')).toBeVisible()
   await expect(page.getByLabel('Column 3 name')).toHaveValue('b')
-  await expect(button(page, 'Preview changes')).toBeDisabled()
+  await noDraft(page)
 })
 
 test('Reload drops a draft at once: without indexes and keys to read, and when the server does not answer', async ({ page }) => {
@@ -415,4 +422,58 @@ test('an unsent draft stays when a statement changes the table: it is carried ov
   await expect(said).toHaveCount(0)
   await expect.poll(async () => (await names()).sort()).toEqual(['a2', 'draftcol', 'id'])
   await runSQL(page, 'DROP TABLE drafted; DROP TABLE unrelated')
+})
+
+test('nothing is left of a draft that was sent, whatever it changed, and one that was refused stays without a question', async ({ page }) => {
+  test.setTimeout(90_000)
+  await page.goto('/')
+  await page.getByRole('button', { name: /^Connect to / }).nth(3).click()
+  await expect(item(page, 'customers')).toBeVisible()
+  await runSQL(page, 'CREATE TABLE sent_a (id INTEGER PRIMARY KEY, a TEXT, b TEXT)')
+  await page.getByRole('button', { name: 'Refresh the list' }).click()
+  await item(page, 'sent_a').click()
+  await page.getByRole('button', { name: 'View', exact: true }).click()
+  await page.getByRole('menuitemradio', { name: 'Structure' }).click()
+  const field = (name: string) => page.getByLabel(name, { exact: true })
+  const names = () => page.getByLabel(/^Column \d+ name$/).evaluateAll((l) => l.map((x) => (x as HTMLInputElement).value))
+  const send = async () => {
+    await button(page, 'Preview changes').click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Send changes' }).click()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+  }
+  const add = async (n: number, name: string) => { await button(page, 'Add column').click(); await field(`Column ${n} name`).fill(name) }
+  await expect(field('Column 3 name')).toHaveValue('b')
+
+  const changes: [string, () => Promise<unknown>, string[]][] = [
+    ['rename a column', () => field('Column 2 name').fill('a2'), ['id', 'a2', 'b']],
+    ['another type', () => field('Column 3 type').fill('INTEGER'), ['id', 'a2', 'b']],
+    ['add a column', () => add(4, 'c'), ['id', 'a2', 'b', 'c']],
+    ['drop a column', () => button(page, 'Delete column b').click(), ['id', 'a2', 'c']],
+    ['another key', () => field('Column 2 is part of the primary key').check(), ['id', 'a2', 'c']],
+    ['add an index', async () => { await button(page, 'Add index').click(); await field('Index 1 name').fill('sent_i'); await field('Index 1 columns').fill('c') }, ['id', 'a2', 'c']],
+    ['drop the index', () => button(page, 'Delete index sent_i').click(), ['id', 'a2', 'c']],
+    ['rename the table', () => field('Table name').fill('sent_b'), ['id', 'a2', 'c']],
+    ['several at once', async () => { await field('Table name').fill('sent_c'); await add(4, 'd'); await field('Column 3 name').fill('c2') }, ['id', 'a2', 'c2', 'd']],
+    ['rename it back', () => field('Table name').fill('sent_a'), ['id', 'a2', 'c2', 'd']],
+  ]
+  for (const [what, change, now] of changes) await test.step(what, async () => {
+    await change()
+    await send()
+    await expect.poll(names).toEqual(now)
+    await noDraft(page)
+    await page.waitForTimeout(300) // what is read again after it does not bring a question either
+    await noDraft(page)
+  })
+
+  await add(5, 'kept')
+  await page.route('**/apply', (r) => r.fulfill({ status: 400, json: { error: 'the server says no', partial: false, unknown: false } }), { times: 1 })
+  await button(page, 'Preview changes').click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Send changes' }).click()
+  await expect(page.getByRole('dialog').getByRole('alert')).toContainText('the server says no')
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(field('Column 5 name')).toHaveValue('kept')
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await button(page, 'Discard').click()
+  await noDraft(page)
+  await runSQL(page, 'DROP TABLE sent_a')
 })

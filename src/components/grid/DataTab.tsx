@@ -521,7 +521,8 @@ export function DataTab({ sid, info, meta, obj, notify, active, initFilters, aga
   const applied = (own: boolean) => {
     setPlan(null); setStructNote('')
     if (!own) dropPending() // agreed to (guard)
-    if (!own && renamed.current) { onRenamed?.(renamed.current); return notify(`Renamed to ${renamed.current}`) }
+    // the draft was sent (nonce); the columns are asked for by the new name, so nothing is to be read again here
+    if (!own && renamed.current) { setNonce((n) => n + 1); onRenamed?.(renamed.current); return notify(`Renamed to ${renamed.current}`) }
     setNonce((n) => n + 1); cols.refetch(); tell()
     if (own) {
       const { p, late } = leftOver(sent.current, nowRef.current)
