@@ -17,7 +17,7 @@ async function anything(page: Page, name: string) {
   await press(page, 'p')
   await expect(page.getByRole('dialog').getByRole('option').first()).toBeVisible()
   await page.keyboard.insertText(name)
-  await expect(page.getByRole('option', { name: new RegExp('^' + name) }).first()).toBeVisible()
+  await expect(page.getByRole('option', { name }).first()).toBeVisible()
   await page.keyboard.press('Enter')
 }
 
