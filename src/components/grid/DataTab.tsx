@@ -275,9 +275,8 @@ export function DataTab({ sid, info, meta, obj, notify, active, initFilters, aga
     if (!q || (await confirm(q, undefined, 'Discard'))) dropPending()
   }
   const { send: apply, stop, hold: holdSend, blocked, sending } = useSend(sid, notify)
+  // before a structure change, a bulk update or an import it only asks: the edits go when that has happened
   const guard = async () => !blocked() && (pending === 0 || (await confirm('Discard pending changes?', undefined, 'Discard')))
-  // asked before a structure change, a bulk update or an import runs: the rows are read again after it
-  const dropFirst = async () => { if (!(await guard())) return false; if (pending) dropPending(); return true }
   useEffect(() => { // the workspace asked about them, for something of its own that reads the rows again
     const on = (e: Event) => { if (sameRef((e as CustomEvent<ObjRef>).detail, obj)) dropPending() }
     window.addEventListener(DROP_ROW_EDITS, on)
@@ -506,6 +505,7 @@ export function DataTab({ sid, info, meta, obj, notify, active, initFilters, aga
   // only the grid's own commit sends the staged edits; before a plan from a tool (bulk update, column edit, move column) they are asked about
   const applied = (own: boolean) => {
     setPlan(null); setStructNote('')
+    if (!own) dropPending() // agreed to (guard)
     if (!own && renamed.current) { onRenamed?.(renamed.current); return notify(`Renamed to ${renamed.current}`) }
     setNonce((n) => n + 1); cols.refetch()
     if (own) {
@@ -895,9 +895,9 @@ export function DataTab({ sid, info, meta, obj, notify, active, initFilters, aga
       </Boundary>
       <Boundary name="This dialog" note={KEPT} dialog onClose={() => { setColForm(null); setPlan(null); setDlg(''); setToSet(null); setHmenu(null); setCmenu(null) }}>
       {colForm && <ColumnDialog sid={sid} obj={obj} col={colForm} onPlan={toolPlan} onClose={() => setColForm(null)} />}
-      {plan && <PlanDialog sid={sid} plan={plan} onClose={() => setPlan(null)} before={planOwn ? undefined : dropFirst} onApplied={() => applied(planOwn)} onFailed={(e) => failed(e, planOwn)} />}
+      {plan && <PlanDialog sid={sid} plan={plan} onClose={() => setPlan(null)} before={planOwn ? undefined : guard} onApplied={() => applied(planOwn)} onFailed={(e) => failed(e, planOwn)} />}
       {dlg === 'export' && <ExportDialog sid={sid} dialect={info.caps.Dialect} notify={notify} onClose={() => setDlg('')} source={{ mode: 'table', ref: obj, filters: expFilters ?? filters, sort, columns: hidden.length ? visible : [], limit: expFilters ? 0 : limit, offset: expFilters ? 0 : offset }} />}
-      {dlg === 'import' && <ImportDialog sid={sid} table={obj} notify={notify} onClose={() => setDlg('')} before={dropFirst} onDone={() => setNonce((n) => n + 1)} />}
+      {dlg === 'import' && <ImportDialog sid={sid} table={obj} notify={notify} onClose={() => setDlg('')} before={guard} onDone={(agreed) => { if (agreed) dropPending(); setNonce((n) => n + 1) }} />}
       {hmenu && <ItemMenu x={hmenu.x} y={hmenu.y} label={`Column ${hmenu.col}`} onClose={() => setHmenu(null)} items={menuItems(listOf(meta.menus, 'header'), {}).filter((it) => it.action !== 'show_all_columns' || hidden.length > 0)} onPick={(it) => colAct(it.action, hmenu.col)} />}
       {cmenu && <ItemMenu x={cmenu.x} y={cmenu.y} label="Cell menu" onClose={() => setCmenu(null)} items={menuItems(listOf(meta.menus, 'grid'), { editable: !!res?.editable && !stale, caps: info.caps })} onPick={(it) => { const f = keyActions[it.action]; if (f) f(); else notify(`${it.label}: not available here`) }} />}
       {toSet && res && <SetValueDialog sid={sid} schema={obj.Schema} dialect={info.caps.Dialect} onClose={() => setToSet(null)}
