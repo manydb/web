@@ -54,3 +54,12 @@ test('the terminal copies the same text for the same cells, and a whole column k
   assert.deepEqual(parseTabs(plainText(cells)), cells)
   for (const c of [0, 1, 2]) assert.deepEqual(parseTabs(columnText(4, c, (r) => cells[r][c])), cells.slice(0, 4).map((r) => [r[c]]))
 })
+
+test('CSV follows null_as and decimal, as the export does (the terminal has the same cases in internal/ui/clipboard_test.go)', () => {
+  const cols = [{ name: 'n', type: 'numeric(10,2)' }, { name: 'f', type: 'double precision' }, { name: 's', type: 'text' }, { name: 'x', type: 'text' }], rows = [['-29.50', '1.25', '1.5', null]]
+  const csv = (c) => formatRows('CSV', cols, rows, c, 'postgres'), own = { Delimiter: ';', Decimal: ',', NullAs: 'NUL' }
+  assert.equal(csv({}), '-29.50,1.25,1.5,')
+  assert.equal(csv(own), '-29,50;1,25;1.5;NUL')
+  assert.equal(csv({ ...own, QuoteMode: 'always', Quote: "'" }), "'-29,50';'1,25';'1.5';'NUL'")
+  assert.equal(formatRows('CSV', [cols[3]], [[null]], {}, 'postgres'), '""')
+})
