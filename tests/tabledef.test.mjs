@@ -63,6 +63,24 @@ test('a loaded column without a type (SQLite) does not block a change of another
   assert.throws(() => newDef('', d, base), /name and a data type/)
 })
 
+test('a deleted column takes its foreign keys with it, not one whose columns were typed', () => {
+  const key = (Name, ...Columns) => ({ Name, Columns, RefSchema: 'public', RefTable: 'p', RefColumns: Columns.map(() => 'id'), OnDelete: 'CASCADE' })
+  const base = draftOf('c', [col('id'), col('pid'), col('a')], [], [key('c_pid', 'pid'), key('c_both', 'a', 'pid'), key('c_a', 'a')], 'public'), d = structuredClone(base)
+  d.cols[1].gone = true
+  d.fks[0].onDelete = 'SET NULL' // changed first, then the column was deleted
+  assert.deepEqual(newDef('public', d, base).ForeignKeys.map((f) => f.Name), ['c_a'])
+  d.cols.push({ orig: '', name: 'pid', type: 'text', nullable: true, def: '', pk: false, extra: '' }) // another column of that name is not the one the key was on
+  assert.deepEqual(newDef('public', d, base).ForeignKeys.map((f) => f.Name), ['c_a'])
+  d.cols.pop()
+  d.fks[2].cols = 'pid'
+  assert.throws(() => newDef('public', d, base), /Foreign key c_a names a column that is not in the table/)
+  d.fks[2] = { ...base.fks[2], orig: '', name: 'new', cols: 'pid' }
+  assert.throws(() => newDef('public', d, base), /Foreign key new names a column/)
+  const plain = draftOf('c', [col('id'), col('pid')], [], [key('', 'pid')], ''), e = structuredClone(plain) // SQLite: a loaded key without a name
+  e.cols[1].gone = true
+  assert.deepEqual(newDef('', e, plain).ForeignKeys, [])
+})
+
 test('a draft is carried over to the table as it is now: what fits stays, what has no place is named', () => {
   const col = (Name, o = {}) => ({ Name, Type: 'text', Nullable: true, Default: '', HasDef: false, PK: false, Extra: '', ...o })
   const was = draftOf('t', [col('id', { PK: true }), col('a'), col('b'), col('c')], [{ Name: 'ia', Columns: ['a'] }], [{ Name: '', Columns: ['a'], RefTable: 'x', RefColumns: ['id'] }])
