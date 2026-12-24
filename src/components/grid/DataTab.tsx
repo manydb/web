@@ -33,7 +33,7 @@ import { Tree } from './Tree'
 import { Layer, MENU, at as place, panelKeys, useFocusHome, useKeepFocus, useReturnFocus } from '../shell/Layer'
 import { BulkUpdateDialog } from '../tools/BulkUpdateDialog'
 import { ColumnDialog, planMoveColumn } from '../tools/ColumnDialogs'
-import { copyText, formatRows, plainText, readClip, withoutHeader, type CopyFormat } from '../../utils/copy'
+import { copiedColumn, copyText, formatRows, plainText, readClip, withoutHeader, type CopyFormat } from '../../utils/copy'
 import { cellsAs, columnText, rectOf, rectSize } from '../../utils/selection'
 import { cutAmong, cutStart, isCut } from '../../utils/cutcell'
 import { columnDef, columnTip, listOf, menuItems } from '../../utils/contextmenu'
@@ -559,7 +559,8 @@ export function DataTab({ sid, info, meta, obj, notify, active, initFilters, ini
     const ci = name ? res.columns.findIndex((c) => c.name === name) : cc()
     if (ci < 0) return
     const get = await wholeValue(rows, [ci]); if (!get) return
-    copyText(columnText(rows.filter((r) => r.state !== 'new').length, ci, (r, c) => get(rows[r], c))).then(() => notify(`Copied the values of ${res.columns[ci].name}`), (e) => notify(String(e)))
+    const n = rows.filter((r) => r.state !== 'new').length
+    copyText(columnText(n, ci, (r, c) => get(rows[r], c))).then(() => notify(copiedColumn(n, res.columns[ci].name, offset > 0 || hasNext ? 'the table has more rows' : '')), (e) => notify(String(e)))
   }
   // column header menu: the entries come from meta.menus.header; col is the header it was opened on
   const filterColumn = (col: string) => {
