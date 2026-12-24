@@ -4,7 +4,7 @@ import { systemCaps, systemTables } from '../src/utils/system.ts'
 
 test('the tables of the server are its own, by dialect', () => {
   for (const s of ['pg_catalog', 'information_schema', 'crdb_internal', 'pg_extension']) assert.equal(systemTables('postgres', s), true, s)
-  for (const s of ['public', 'page', '', undefined]) assert.equal(systemTables('postgres', s), false, String(s))
+  for (const s of ['public', 'page', 'pg_temp_3', '', undefined]) assert.equal(systemTables('postgres', s), false, String(s))
   assert.equal(systemTables('duckdb', 'pg_catalog'), true)
   assert.equal(systemTables('duckdb', 'pg_mine'), false)
   assert.equal(systemTables('mysql', 'information_schema'), false)

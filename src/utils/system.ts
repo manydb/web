@@ -5,7 +5,8 @@ const SYSTEM: Record<string, RegExp> = {
   mssql: /^(INFORMATION_SCHEMA|sys)$/,
   snowflake: /^INFORMATION_SCHEMA$/,
 }
-export const systemTables = (dialect: string, schema?: string): boolean => !!SYSTEM[dialect]?.test(schema ?? '')
+export const systemTables = (dialect: string, schema?: string): boolean =>
+  !/^pg_temp/.test(schema ?? '') && !!SYSTEM[dialect]?.test(schema ?? '') // a temporary table is the user's
 
 // db.SystemNote: why a change is not offered
 export const systemNote = (schema: string): string => `${schema} belongs to the server: its tables are only read here`
