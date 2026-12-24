@@ -49,6 +49,7 @@ type Props = {
   onCellMenu?: (x: number, y: number) => void // right-click on a cell, Shift+F10 or the ContextMenu key
   onAddRow?: () => void // double-click in the empty space below the last row
   onAddColumn?: () => void // double-click in the empty space beside the last column header
+  of?: string // which answer of the server the rows are, where their keys do not tell: another one drops the shift-selected rectangle
   empty?: ReactNode // shown under the headers when there are no rows
 }
 
@@ -131,7 +132,7 @@ export const show = (v: Val | undefined, server: string | null): string | null =
 const specialOf = (v: Val | undefined, shown: string | null, isNew: boolean): '' | 'null' | 'empty' | 'default' =>
   shown === null ? 'null' : v !== undefined && typeof v === 'object' && v !== null && '$' in v ? (v.$ === 'default' ? 'default' : v.$ === 'empty' ? 'empty' : '') : isNew && v === undefined ? 'default' : shown === '' && !isNew ? 'empty' : ''
 
-export function Grid({ columns, rows, sort, onSort, edited, editable, onOpen, selected, onSelect, marked, onMark, onSpace, ctx = 'grid', colRef, onHeaderMenu, pretty, widths, onResize, focusCell, onCursor, onFind, zebra, spatial, colTips, onCellMenu, onAddRow, onAddColumn, empty }: Props) {
+export function Grid({ columns, rows, sort, onSort, edited, editable, onOpen, selected, onSelect, marked, onMark, onSpace, ctx = 'grid', colRef, onHeaderMenu, pretty, widths, onResize, focusCell, onCursor, onFind, zebra, spatial, colTips, onCellMenu, onAddRow, onAddColumn, of, empty }: Props) {
   const scroller = useRef<HTMLDivElement>(null), uid = useId() // two grids can be on the page
   const [col, setColState] = useState(0) // the cursor column; the cursor row is `selected`
   const setCol = (c: number) => { setColState(c); if (colRef) colRef.current = c }
@@ -193,7 +194,7 @@ export function Grid({ columns, rows, sort, onSort, edited, editable, onOpen, se
   useEffect(() => { onCursor?.(col, range) }, [col, rangeKey]) // eslint-disable-line react-hooks/exhaustive-deps
   // a sort, filter or refresh re-orders the rows under the anchor's index, so the range would cover other rows
   const order = rowOrder(rows)
-  useEffect(() => { setAnchor(null) }, [order, columns.length])
+  useEffect(() => { setAnchor(null) }, [order, columns.length, of])
   const reveal = (cc: number) => { // keep column cc in view (the sticky row-number column covers the first lnW px)
     const el = scroller.current
     if (!el) return
