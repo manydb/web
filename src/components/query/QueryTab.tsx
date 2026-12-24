@@ -228,9 +228,10 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, notify, sho
       const req = { ...body, sensitive: secret(), run, limit, pin: pinned ? pinId : undefined, tab: pinId, syntax: info.caps.Editor === 'mongo' ? syntax : undefined }
       // a big result streams in, so the first rows show while the rest arrives; small ones keep the one-shot path
       let items: ExecItem[], ranOn: string | undefined = showing(sid)?.database
+      const schema = showing(sid)?.schema // the server refuses the run when it is on another one
       if (limit < 0 || (limit || info.rowLimit || -1) > 1000) items = await runStream(req, mine.signal, keep, (db) => { ranOn = db })
       else { const r = await api<{ results: ExecItem[]; pinned?: boolean; inTx?: boolean; autoPinned?: boolean; objects?: boolean; database?: string }>('POST', `/sessions/${sid}/exec`, req, mine.signal); txState(r); items = r.results.map(normItem); ranOn = r.database }
-      if (!pinnedRef.current) items = items.map((x) => ({ ...x, db: ranOn }))
+      if (!pinnedRef.current) items = items.map((x) => ({ ...x, db: ranOn, schema }))
       const at = items.findIndex((x) => x.error)
       setResults([...keep, ...items]); setJson(false); setChart(false); setFind(null); setFocusCell(null); setRsort([]); setSel(null); setActive(items.length ? keep.length + Math.max(0, at) : Math.max(0, keep.length - 1))
       if (!items.length) setError('Nothing ran. Type a statement first.')
@@ -501,7 +502,7 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, notify, sho
   const dropPend = (id: string) => { for (const st of [hist, undone]) st.current = st.current.filter((h) => h.id !== id); setPends((m) => ({ ...m, [id]: emptyPend() })) }
   // moreOf returns the result x with up to size more rows
   const moreOf = async (x: ExecItem, size: number): Promise<ExecItem | undefined> => {
-    const p = await api<{ supported: boolean; reason?: string; notice?: string; replace?: boolean; result?: ExecItem; more?: boolean }>('POST', `/sessions/${sid}/exec/page`, { text: x.stmt, limit: size, offset: x.cells.length, cursor: x.cursor, resultId: x.resultId, sensitive: secret(), tab: pinId, pin: pinned ? pinId : undefined })
+    const p = await api<{ supported: boolean; reason?: string; notice?: string; replace?: boolean; result?: ExecItem; more?: boolean }>('POST', `/sessions/${sid}/exec/page`, { text: x.stmt, limit: size, offset: x.cells.length, cursor: x.cursor, resultId: x.resultId, schema: x.schema, sensitive: secret(), tab: pinId, pin: pinned ? pinId : undefined })
     if (!p.supported || !p.result) { notify(p.reason ?? 'Nothing more to load'); return } // running the statement again would write
     const add = normItem(p.result), pageSize = x.pageSize ?? x.cells.length, notes = p.notice ? [p.notice] : []
     if (p.replace && x.resultId) { // the server no longer had the copy the pending changes were made on, so they could not be committed
@@ -510,7 +511,7 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, notify, sho
     }
     if (p.replace && !startsWith(add.cells, x.cells)) notes.splice(0, p.notice ? 1 : 0, 'The statement ran again and its rows came in another order, so the whole result was replaced') // in place of the notice, which says the first half
     if (notes.length) notify(notes.join('. '))
-    return p.replace ? { ...add, label: x.label, pinned: x.pinned, pageSize } : { ...x, cells: [...x.cells, ...add.cells], docs: x.docs && add.docs ? [...x.docs, ...add.docs] : x.docs, truncated: !!p.more, cursor: add.cursor, pageSize, durationMs: x.durationMs + add.durationMs }
+    return p.replace ? { ...add, label: x.label, pinned: x.pinned, db: x.db, schema: x.schema, pageSize } : { ...x, cells: [...x.cells, ...add.cells], docs: x.docs && add.docs ? [...x.docs, ...add.docs] : x.docs, truncated: !!p.more, cursor: add.cursor, pageSize, durationMs: x.durationMs + add.durationMs }
   }
   const loadMore = async () => {
     if (!cur?.truncated) return notify('Nothing more to load')
@@ -781,10 +782,11 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, notify, sho
   // after a commit the statement runs again for the fresh rows (and a fresh resultId); the other result tabs stay
   const refresh = async (idx: number, item: ExecItem, added: number) => {
     const want = Math.max(item.cells.length + added, 1) // the new rows on top of what was loaded
+    const moved = !!item.table?.named && item.schema !== undefined && item.schema !== info.schema // a bare name is another table now
     try {
-      const r = await api<{ results: ExecItem[] }>('POST', `/sessions/${sid}/exec`, { text: item.stmt, limit: want, vars: {}, sensitive: secret(), tab: pinId, pin: pinned ? pinId : undefined })
+      const r = await api<{ results: ExecItem[] }>('POST', `/sessions/${sid}/exec`, { text: moved ? item.table!.named : item.stmt, limit: want, vars: {}, sensitive: secret(), tab: pinId, pin: pinned ? pinId : undefined })
       if (!r.results[0] || r.results[0].error) return notify(r.results[0]?.error ?? 'Could not reload the result')
-      let next: ExecItem = { ...normItem(r.results[0]), pageSize: item.pageSize }
+      let next: ExecItem = { ...normItem(r.results[0]), pageSize: item.pageSize, db: item.db, schema: item.schema }
       while (next.truncated && next.cells.length < want) { // the server caps one run at the row limit: load the rest of a grown result
         const n = await moreOf(next, want - next.cells.length)
         if (!n || n.cells.length <= next.cells.length) break
