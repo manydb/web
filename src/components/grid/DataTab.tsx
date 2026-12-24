@@ -1,10 +1,11 @@
-import { useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useContext, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { liveSort, sortBack, tableStateBody } from '../../utils/tablestate'
 import { saver } from '../../utils/draft'
 import { api, ApiError, beacon, clip, qs, recentKey, sameRef, type Column, type Filter, type FilterSet, type Meta, type ObjRef, type Plan, type ResultData, type SessionInfo, type Sort, type Val } from '../../utils/api'
 import { PlanDialog, confirm } from '../shell/Dialogs'
-import { WAITING, useSend } from '../../hooks/useSend'
+import { SendTab, WAITING, isSending, useSend } from '../../hooks/useSend'
+import { WRITTEN, isWritten, written, type Written } from '../../utils/written'
 import { Select } from '../shell/Select'
 import { Sql } from '../shell/Sql'
 import { apart } from '../../utils/bidi'
@@ -138,7 +139,7 @@ export function DataTab({ sid, info, meta, obj, notify, active, initFilters, aga
   const colsMenu = useRef<{ toggle: () => void }>(null)
 
   // restore what the TUI (or an earlier visit) remembered for this table
-  const cols = useQuery({ queryKey: ['cols', sid, obj], queryFn: () => api<Column[]>('GET', `${base}/object/columns${refQ}`), gcTime: 0 })
+  const cols = useQuery({ queryKey: ['cols', sid, obj], queryFn: ({ signal }) => api<Column[]>('GET', `${base}/object/columns${refQ}`, undefined, signal), gcTime: 0 })
   const saved = useQuery({ queryKey: ['tstate', sid, obj], queryFn: () => api<any>('GET', '/state/table' + stateQ), staleTime: Infinity, gcTime: 0 })
   useEffect(() => {
     if (saved.isSuccess && !ready) {
@@ -246,13 +247,13 @@ export function DataTab({ sid, info, meta, obj, notify, active, initFilters, aga
   const probe = over > 0 && hasActive && !exact
   const baseEst = useQuery({
     queryKey: ['count0', sid, obj, nonce],
-    queryFn: () => api<{ n: number; exact: boolean }>('POST', `${base}/count`, { ref: obj, filters: { Filters: [], Or: false }, estimate: true }),
+    queryFn: ({ signal }) => api<{ n: number; exact: boolean }>('POST', `${base}/count`, { ref: obj, filters: { Filters: [], Or: false }, estimate: true }, signal),
     enabled: ready && cols.isSuccess && probe, gcTime: 0,
   })
   const skipExact = probe && (baseEst.data?.n ?? 0) > over
   const countQ = useQuery({
     queryKey: ['count', sid, obj, filters, nonce, exact, skipExact],
-    queryFn: () => api<{ n: number; exact: boolean }>('POST', `${base}/count`, { ref: obj, filters, estimate: !exact && (!hasActive || skipExact) }),
+    queryFn: ({ signal }) => api<{ n: number; exact: boolean }>('POST', `${base}/count`, { ref: obj, filters, estimate: !exact && (!hasActive || skipExact) }, signal),
     enabled: ready && cols.isSuccess && (!probe || baseEst.isFetched), gcTime: 0,
   })
 
@@ -282,6 +283,18 @@ export function DataTab({ sid, info, meta, obj, notify, active, initFilters, aga
     window.addEventListener(DROP_ROW_EDITS, on)
     return () => window.removeEventListener(DROP_ROW_EDITS, on)
   }, [obj]) // eslint-disable-line react-hooks/exhaustive-deps
+  const tabId = useContext(SendTab)
+  const [behind, setBehind] = useState(false) // something else wrote to the table while this tab held unsent changes, which were made on the rows it shows
+  useEffect(() => setBehind(false), [rowsQ.data])
+  useEffect(() => {
+    const on = (e: Event) => {
+      if (!isWritten((e as CustomEvent<Written>).detail, sid, own, obj)) return
+      if (pending || structDirty || (cell && !cell.readOnly) || isSending(sid, [tabId])) return setBehind(true)
+      setNonce((n) => n + 1); cols.refetch()
+    }
+    window.addEventListener(WRITTEN, on)
+    return () => window.removeEventListener(WRITTEN, on)
+  })
   // the columns are read again too: the structure draft starts from them, so unsent structure changes are asked about
   const reload = async () => { if (blocked()) return; if (structDirty && !(await confirm('Discard the unsent structure changes?', undefined, 'Discard'))) return; if (await guard()) { dropPending(); setStructNote(''); setNonce((n) => n + 1); cols.refetch() } }
   const change = <T,>(set: (v: T) => void) => async (v: T) => { if (await guard()) { dropPending(); setOffset(0); set(v); if (loadQ.isError || halted) setNonce((n) => n + 1) } } // the same filters again after a load that failed or was cancelled: they are asked for again
@@ -504,11 +517,12 @@ export function DataTab({ sid, info, meta, obj, notify, active, initFilters, aga
     try { return await api<Plan>('POST', `${base}/plan`, body()) } catch (e) { if (readAgain(e)) { setNonce((n) => n + 1); notify(READ_AGAIN) } else notify(e instanceof Error ? e.message : String(e)); return null }
   }
   // only the grid's own commit sends the staged edits; before a plan from a tool (bulk update, column edit, move column) they are asked about
+  const tell = () => written({ sid, tables: [obj], from: own })
   const applied = (own: boolean) => {
     setPlan(null); setStructNote('')
     if (!own) dropPending() // agreed to (guard)
     if (!own && renamed.current) { onRenamed?.(renamed.current); return notify(`Renamed to ${renamed.current}`) }
-    setNonce((n) => n + 1); cols.refetch()
+    setNonce((n) => n + 1); cols.refetch(); tell()
     if (own) {
       const { p, late } = leftOver(sent.current, nowRef.current)
       clearPending(p) // what was changed while the rest was on its way is still to send
@@ -527,7 +541,7 @@ export function DataTab({ sid, info, meta, obj, notify, active, initFilters, aga
   // after a save that may have arrived the rows are read again, with the changes still staged: the two can be compared. What is known to be saved is not staged any more.
   const failed = (e: unknown, own: boolean, stmts?: Plan['statements']) => {
     if (own && savedOf(e).length) { const { p } = leftOver(savedPart(sent.current, savedOf(e)), nowRef.current); clearPending(p) }
-    if (mayHaveSaved(e)) setNonce((n) => n + 1)
+    if (mayHaveSaved(e)) { setNonce((n) => n + 1); tell() }
     if (!own && view === 'structure' && mayHaveSaved(e)) { cols.refetch(); setStructNote(structureNote(e)) }
     if (stmts) notify(saveFailed(e, stmts))
   }
@@ -801,6 +815,7 @@ export function DataTab({ sid, info, meta, obj, notify, active, initFilters, aga
         <button className="mt-2.5" onClick={reload}>{cancelled(loadErr) ? 'Load again' : 'Try again'}</button>
       </div>}
       {halted && !rowsQ.isFetching && view !== 'structure' && view !== 'ddl' && <div className="px-4 py-1.5 border-b border-rule text-small text-ink-2" role="status">The load was cancelled. These are the rows from before it. <button className="btn-ghost" onClick={loadHalted}>Load again</button></div>}
+      {behind && view !== 'structure' && view !== 'ddl' && <div className="px-4 py-1.5 border-b border-rule text-small text-ink-2" role="status">The rows of this table changed meanwhile. Your unsent changes were made on the ones shown here. <button className="btn-ghost" onClick={reload}>Reload</button></div>}
       {view === 'data' && (
         <div className="flex-1 min-h-38 flex">
           <div className="flex-1 min-w-0 min-h-0 flex flex-col">
@@ -896,7 +911,7 @@ export function DataTab({ sid, info, meta, obj, notify, active, initFilters, aga
       </Boundary>
       <Boundary name="This dialog" note={KEPT} dialog onClose={() => { setColForm(null); setPlan(null); setDlg(''); setToSet(null); setHmenu(null); setCmenu(null) }}>
       {colForm && <ColumnDialog sid={sid} obj={obj} col={colForm} onPlan={toolPlan} onClose={() => setColForm(null)} />}
-      {plan && <PlanDialog sid={sid} plan={plan} onClose={() => setPlan(null)} before={planOwn ? undefined : guard} onApplied={() => applied(planOwn)} onFailed={(e) => failed(e, planOwn)} />}
+      {plan && <PlanDialog sid={sid} plan={plan} staged={planOwn} onClose={() => setPlan(null)} before={planOwn ? undefined : guard} onApplied={() => applied(planOwn)} onFailed={(e) => failed(e, planOwn)} />}
       {dlg === 'export' && <ExportDialog sid={sid} dialect={info.caps.Dialect} notify={notify} onClose={() => setDlg('')} source={{ mode: 'table', ref: obj, filters: expFilters ?? filters, sort, columns: hidden.length ? visible : [], limit: expFilters ? 0 : limit, offset: expFilters ? 0 : offset }} />}
       {dlg === 'import' && <ImportDialog sid={sid} table={obj} notify={notify} onClose={() => setDlg('')} before={guard} onDone={(agreed) => { if (agreed) dropPending(); setNonce((n) => n + 1) }} />}
       {hmenu && <ItemMenu x={hmenu.x} y={hmenu.y} label={`Column ${hmenu.col}`} onClose={() => setHmenu(null)} items={menuItems(listOf(meta.menus, 'header'), {}).filter((it) => it.action !== 'show_all_columns' || hidden.length > 0)} onPick={(it) => colAct(it.action, hmenu.col)} />}
@@ -953,7 +968,7 @@ function ColumnsPanel({ all, hidden, onChange, style }: ColumnsProps & { style: 
 }
 
 function Structure({ sid, refQ, caps, columns, section, obj, total, notify, onPlan, selected, onSelect, onEdit, onSql }: { sid: string; onSql?: (sql: string) => void; refQ: string; caps: SessionInfo['caps']; columns: Column[]; section: string; obj: ObjRef; total?: { n: number; exact: boolean }; notify: (m: string) => void; onPlan: (p: Plan) => void; selected: string; onSelect: (n: string) => void; onEdit: (c: Column) => void }) {
-  const get = (what: string, on: boolean) => useQuery({ queryKey: ['obj', sid, what, refQ], queryFn: () => api<any[]>('GET', `/sessions/${sid}/object/${what}${refQ}`), enabled: on, gcTime: 0 })
+  const get = (what: string, on: boolean) => useQuery({ queryKey: ['obj', sid, what, refQ], queryFn: ({ signal }) => api<any[]>('GET', `/sessions/${sid}/object/${what}${refQ}`, undefined, signal), enabled: on, gcTime: 0 })
   const idx = get('indexes', caps.Indexes), trg = get('triggers', caps.Triggers)
   // engines with ReorderColumns (MySQL, ClickHouse) can move a column: drag its row or use the arrows; the ALTER is previewed first
   const reorder = !!caps.ReorderColumns && obj.Kind === 'table'
@@ -987,6 +1002,6 @@ function Structure({ sid, refQ, caps, columns, section, obj, total, notify, onPl
 }
 
 function Ddl({ sid, refQ, nonce }: { sid: string; refQ: string; nonce: number }) {
-  const q = useQuery({ queryKey: ['ddl', sid, refQ, nonce], queryFn: () => api<{ text: string }>('GET', `/sessions/${sid}/object/ddl${refQ}`), gcTime: 0 })
+  const q = useQuery({ queryKey: ['ddl', sid, refQ, nonce], queryFn: ({ signal }) => api<{ text: string }>('GET', `/sessions/${sid}/object/ddl${refQ}`, undefined, signal), gcTime: 0 })
   return <pre className={`flex-1 overflow-auto m-0 px-5 py-[18px] text-small leading-[1.6] whitespace-pre-wrap ${q.error ? 'text-del' : ''}`} data-ctx="structure">{q.error ? q.error.message : q.data ? <Sql sid={sid} text={q.data.text} /> : 'Loading…'}</pre>
 }

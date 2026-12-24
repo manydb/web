@@ -2,6 +2,7 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { api, qs, type DbObject, type ObjRef, type Plan, type SessionInfo } from '../../utils/api'
+import { useLeaving } from '../../hooks/useLeaving'
 import { FIELD, INTRO, LABEL } from './form'
 import { Dialog } from '../shell/Dialogs'
 import { Select } from '../shell/Select'
@@ -15,10 +16,11 @@ export function DataDiffDialog({ sid, info, onPlan, onClose }: { sid: string; in
   const tables = (objs.data ?? []).filter((o) => o.Kind === 'table').map((o) => ({ value: refKey(o), label: o.Name }))
   const [from, setFrom] = useState(''), [to, setTo] = useState(''), [pk, setPk] = useState('')
   const [err, setErr] = useState(''), [busy, setBusy] = useState(false), [none, setNone] = useState<string[] | null>(null)
+  const leaving = useLeaving()
   const go = async () => {
     setBusy(true); setErr(''); setNone(null)
     try {
-      const p = await api<Plan & { changes: number }>('POST', `/sessions/${sid}/tools/data-diff`, { From: refOf(from), To: refOf(to), PK: pk.split(',').map((x) => x.trim()).filter(Boolean) })
+      const p = await api<Plan & { changes: number }>('POST', `/sessions/${sid}/tools/data-diff`, { From: refOf(from), To: refOf(to), PK: pk.split(',').map((x) => x.trim()).filter(Boolean) }, leaving())
       if (!p.changes) { setNone(p.warnings ?? []); setBusy(false); return } // warnings: what a mask kept from being compared
       onClose(); onPlan(p)
     } catch (e) { setErr(msg(e)); setBusy(false) }
