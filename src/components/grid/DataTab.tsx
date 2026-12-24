@@ -13,7 +13,7 @@ import { gridNames } from '../../utils/columns'
 import { FilterBar } from './FilterBar'
 import { Grid, show, type GridRow, type Range } from './Grid'
 import { useHeldResults } from './useHeldResults'
-import { RowDetail } from './RowDetail'
+import { bestField, RowDetail } from './RowDetail'
 import { FindBar, newFind, type FindState } from './GridFind'
 import { StructureEditor, type StructureCtl } from './StructureEditor'
 import { Triggers } from './Triggers'
@@ -30,7 +30,6 @@ import { DROP_ROW_EDITS, discardQuestion, droppedEdits, dupVals, emptyPend, gone
 import { SortDialog } from './SortDialog'
 import { TabMenu } from '../shell/TabMenu'
 import { Tree } from './Tree'
-import { match } from '../shell/Palette'
 import { Layer, MENU, at as place, panelKeys, useFocusHome, useKeepFocus, useReturnFocus } from '../shell/Layer'
 import { BulkUpdateDialog } from '../tools/BulkUpdateDialog'
 import { ColumnDialog, planMoveColumn } from '../tools/ColumnDialogs'
@@ -675,14 +674,7 @@ export function DataTab({ sid, info, meta, obj, notify, active, initFilters, ini
   }
   const openFind = () => setFind((f) => f ?? newFind())
   const gridFind = (dir: 0 | 1 | -1) => (dir === 0 || !find ? openFind() : stepFind(dir))
-  // [sidebar] matching picks how the field search matches, like the sidebar search: fuzzy (the best subsequence match) or contains
-  const best = (() => {
-    const q = fieldQ.trim(); if (!q || !res) return ''
-    const contains = meta.config.sidebar.Matching === 'contains'
-    let name = '', score = Infinity
-    for (const c of res.columns) { const sc = match(q, c.name); if (sc >= 0 && (!contains || sc < 1000) && sc < score) { name = c.name; score = sc } }
-    return name
-  })()
+  const best = bestField(res?.columns ?? [], fieldQ, meta.config.sidebar.Matching === 'contains')
   const previewStructure = () => (structCtl.current ? structCtl.current.preview() : notify('No structure changes'))
   const canChange = (f: () => void) => (res?.editable ? f() : notify(readOnlyWhy))
   const keyActions: Record<string, () => void> = {
