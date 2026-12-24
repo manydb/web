@@ -58,4 +58,12 @@ export function handoffTake(st: StorageLike, now = Date.now()): string {
 }
 
 // reloaded: this page was reloaded (F5), not opened by a link
-export const reloaded = (): boolean => (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.type === 'reload'
+const arrival = () => performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
+export const reloaded = (): boolean => arrival()?.type === 'reload'
+// followed: the page was opened by the link it is on. Asked once: whoever comes to it again in the same page went Back or Forward to it
+let asked = false
+export const followed = (): boolean => {
+  const a = arrival(), bare = (url: string) => url.split('#')[0]
+  if (asked || a?.type !== 'navigate' || bare(a.name) !== bare(location.href)) return false
+  return (asked = true)
+}
