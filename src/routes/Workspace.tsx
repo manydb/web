@@ -353,9 +353,10 @@ export function Workspace({ sid, target }: { sid: string; target?: Target }) {
     for (const [name, v] of Object.entries(vars)) body.style.setProperty(name, v)
     return () => { for (const name of Object.keys(vars)) body.style.removeProperty(name) }
   }, [worn])
-  if (info.error && gone) { ended.current = true; return <Ended sid={sid} error={info.error} /> }
   const dropped = useRef<(f: File) => void>(() => {}) // a file dropped on the sidebar, the top bar or a pane without a tab (a tab takes its own)
   useDropped((f) => dropped.current(f), modalOpen)
+  // no hook below this line: these returns come and go while the page lives
+  if (info.error && gone) { ended.current = true; return <Ended sid={sid} error={info.error} /> }
   if (!info.data || !meta.data) return <div className="flex flex-col h-full" role="status"><div className={PROGRESS} aria-label="Connecting" /><div className={EMPTY}>Connecting…</div></div>
   const i = info.data
   saveNow.current = () => {
