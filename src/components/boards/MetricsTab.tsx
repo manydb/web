@@ -56,33 +56,48 @@ export function MetricsTab({ sid, info, shown, notify }: { sid: string; info: Se
   const formatOf = (p: BoardPanel) => { const f = fmts[p.Title] || p.format || 'csv'; return formats.some((x) => x.value === f) ? f : 'csv' }
   const valsRef = useRef(vals); valsRef.current = vals
   useEffect(() => { if (!name && list.data?.length) setName(list.data.find((b) => !b.error)?.name ?? '') }, [list.data, name])
-  useEffect(() => { setPanels([]); setErr(''); if (board) setVals(panelVals(board.vars, board.panels)) }, [board?.name]) // another board starts empty, not with the last one's panels
+  useEffect(() => { setPanels([]); setErr(''); setRanAt(null); if (board) setVals(panelVals(board.vars, board.panels)) }, [board?.name]) // another board starts empty, not with the last one's panels
   useEffect(() => { if (board) setVals((v) => ({ ...panelVals(board.vars, board.panels), ...v })) }, [board?.panels]) // a panel added to the board brings its variable, and leaves the others as they were set
   useEffect(() => { if (name) setLayoutState(loadLayout(name)) }, [name])
-  useEffect(() => { setPanels([]); setErr('') }, [runSid]) // nor with the numbers of another connection
+  useEffect(() => { setPanels([]); setErr(''); setRanAt(null) }, [runSid]) // nor with the numbers of another connection
   const setLayout = (l: Layout) => { setLayoutState(l); try { localStorage.setItem(layoutKey(name), JSON.stringify(l)) } catch { /* private mode: the arrangement lasts until reload */ } }
   const curBoard = useRef(''); curBoard.current = board?.name ?? ''
   const runs = useRef(latest()), optRuns = useRef(latest()) // a slow answer of another board, connection or variable value must not land on this one
   // the other connection's session ended on the server: it is not open any more, and the board says so
   const ended = (e: unknown) => { if (runSid !== sid && e instanceof ApiError && e.status === 404) { forget(runSid); if (bound) setPicked(null); redraw((n) => n + 1) } }
   const connect = async () => { try { remember(bound, (await openSession(bound)).id); redraw((n) => n + 1) } catch (e) { notify(msg(e)) } }
-  const run = async () => {
+  // The panels are never read twice at the same time: a run that finds the same one on its way leaves it alone, so a board that takes longer
+  // than its refresh time shows what it read instead of asking a slow server once more (tick in the terminal's boards.go). Other
+  // variables, or force (the data has changed), take its place: that one is cancelled, on the server too.
+  const going = useRef<{ key: string; stop: AbortController } | null>(null), alone = useRef(new Map<string, AbortController>()) // the whole board; single panels by title
+  const [since, setSince] = useState<Date | null>(null) // when the run on its way began
+  const stopAll = () => { going.current?.stop.abort(); going.current = null; for (const a of alone.current.values()) a.abort(); alone.current.clear(); setSince(null) }
+  const run = async (force = false) => {
     if (!board) return
-    const mine = board.name, last = runs.current.start()
+    const mine = board.name, Vals = { ...panelVals(board.vars, board.panels), ...valsRef.current }, key = JSON.stringify([mine, runSid, Vals, board.panels])
+    if (!force && going.current?.key === key) return
+    stopAll()
+    const last = runs.current.start()
     if (!runSid) return
-    try { const p = (await api<{ panels: PanelOut[] }>('POST', `/sessions/${runSid}/boards/run`, { Name: mine, Vals: valsRef.current })).panels; if (last() && curBoard.current === mine) { setPanels(p); setErr(''); setRanAt(new Date()) } } catch (e) { if (last() && curBoard.current === mine) { setErr(msg(e)); ended(e) } }
+    const me = going.current = { key, stop: new AbortController() }
+    setSince(new Date())
+    try { const p = (await api<{ panels: PanelOut[] }>('POST', `/sessions/${runSid}/boards/run`, { Name: mine, Vals }, me.stop.signal)).panels; if (last() && curBoard.current === mine) { setPanels(p); setErr(''); setRanAt(new Date()) } } catch (e) { if (last() && curBoard.current === mine && !me.stop.signal.aborted) { setErr(msg(e)); ended(e) } }
+    finally { if (going.current === me) { going.current = null; setSince(null) } }
   }
   const runRef = useRef(run); runRef.current = run
   // a button runs its target panel alone, then the panels set to refresh on it (a panel runs once per click, so a cycle ends)
   const runPanel = async (title: string, seen = new Set<string>()) => {
     if (!board || seen.has(title)) return
+    if (going.current || alone.current.has(title)) return notify(`${title} is still running`)
     seen.add(title)
-    const last = runs.current.now() // a run of the whole board that started since brings this panel too
+    const last = runs.current.now(), stop = new AbortController() // a run of the whole board that started since brings this panel too
+    alone.current.set(title, stop)
     try {
-      const r = await api<{ panel: PanelOut; dependents: string[] }>('POST', `/sessions/${runSid}/boards/panel`, { Name: board.name, Title: title, Vals: valsRef.current })
+      const r = await api<{ panel: PanelOut; dependents: string[] }>('POST', `/sessions/${runSid}/boards/panel`, { Name: board.name, Title: title, Vals: valsRef.current }, stop.signal)
+      alone.current.delete(title)
       if (last() && curBoard.current === board.name) setPanels((l) => (l.some((p) => p.title === title) ? l.map((p) => (p.title === title ? r.panel : p)) : [...l, r.panel]))
-      for (const d of r.dependents) await runPanel(d, seen)
-    } catch (e) { notify(msg(e)) }
+      if (last()) for (const d of r.dependents) await runPanel(d, seen)
+    } catch (e) { if (!stop.signal.aborted) notify(msg(e)) } finally { if (alone.current.get(title) === stop) alone.current.delete(title) }
   }
   // dropdown panels without a fixed list load their options from the panel's query
   const loadOpts = async () => {
@@ -110,9 +125,10 @@ export function MetricsTab({ sid, info, shown, notify }: { sid: string; info: Se
     if (!board || !shown) return
     runRef.current()
     if (board.refreshSecs <= 0) return
-    const t = setInterval(() => runRef.current(), board.refreshSecs * 1000)
+    const t = setInterval(() => { if (!alone.current.size) runRef.current() }, board.refreshSecs * 1000)
     return () => clearInterval(t)
   }, [board?.name, board?.panels, board?.refreshSecs, shown, runSid])
+  useEffect(() => stopAll, [board?.name, runSid]) // eslint-disable-line react-hooks/exhaustive-deps -- closed, or another board or connection: nobody waits for these any more
   const ro = useRef<ResizeObserver | null>(null)
   const box = useCallback((el: HTMLDivElement | null) => {
     ro.current?.disconnect(); ro.current = null // the callback ref gets null on unmount: the observer goes with the element
@@ -169,6 +185,7 @@ export function MetricsTab({ sid, info, shown, notify }: { sid: string; info: Se
         {bound && runSid && runSid !== boardSession(bound, info.name, sid, others) && <span className="text-edit text-small" role="status">This board belongs to {bound}</span>}
         <button ref={refreshBtn} onClick={() => { run(); loadOpts() }} disabled={!board || !runSid}>Refresh</button>
         {ranAt && runSid && <span className="text-ink-2 text-small" role="status">Updated {ranAt.toLocaleTimeString()}</span>}
+        {since && <Running since={since} />}
         {failed.length > 0 && <span className="relative">
           <button ref={errsBtn} className="btn-danger" aria-expanded={errsOpen} aria-haspopup="true" onClick={() => setErrsOpen(!errsOpen)}>{failed.length} error{failed.length === 1 ? '' : 's'}</button>
           {errsOpen && <PanelErrors failed={failed} under={errsBtn.current} onClose={() => setErrsOpen(false)} />}
@@ -199,6 +216,7 @@ export function MetricsTab({ sid, info, shown, notify }: { sid: string; info: Se
       {list.error && <div className="p-2.5 text-del">{list.error.message}</div>}
       {list.data && !board && <div className="px-8 py-14 max-w-[56ch] text-ink-2 text-title leading-normal">{list.data.length ? 'None of the boards can be read.' : 'No boards yet. Choose New board…, chart a query result and choose Add to Metrics Board, or put a .toml file in the boards folder of the data directory.'}</div>}
       {err && <div className="p-2.5 text-del">{err}</div>}
+      {board && runSid && !panels.length && since && <div className="p-2.5 text-ink-2" role="status">Reading the panels…</div>}
       {board && !runSid && <div className="px-8 py-14 max-w-[56ch] text-ink-2 text-title leading-normal" role="status">
         <p className="m-0">connection "{bound}" is not open: connect to it first (this board runs there)</p>
         <button ref={connectBtn} className="btn-primary mt-4" onClick={connect}>Connect to {bound}</button></div>}
@@ -233,9 +251,17 @@ export function MetricsTab({ sid, info, shown, notify }: { sid: string; info: Se
       </div>
       {form && <BoardForm mode={form} board={form === 'panel' ? board : undefined} onClose={() => setForm('')} onSave={async (from, b, n) => { if (form === 'new' && list.data?.some((x) => x.name === n)) return notify(`A board named ${n} already exists`); try { await save(from, b, n, form === 'new' ? picked?.sid ?? sid : runSid); setForm(''); notify('Board saved') } catch (e) { notify(msg(e)) } }} />}
       {publish && board && <PublishDialog what={{ title: `Publish board ${board.name}`, name: board.name, board: board.name }} notify={notify} onClose={() => setPublish(false)} />}
-      {importInto && <ImportDialog sid={importInto.sid} table={importInto.obj} notify={notify} onClose={importDone} onDone={() => run()} />}
+      {importInto && <ImportDialog sid={importInto.sid} table={importInto.obj} notify={notify} onClose={importDone} onDone={() => run(true)} />}
     </div>
   )
+}
+
+// Running says for how long, once it takes longer than a moment
+function Running({ since }: { since: Date }) {
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t) }, [])
+  const s = Math.floor((now - since.getTime()) / 1000)
+  return s < 2 ? null : <span className="text-edit text-small">Running for {s} s</span>
 }
 
 function PanelErrors({ failed, under, onClose }: { failed: PanelOut[]; under: HTMLElement | null; onClose: () => void }) {
