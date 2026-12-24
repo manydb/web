@@ -245,7 +245,7 @@ export type ResultData = {
   pageSort?: string // a table page that is sorted only by itself, because the server cannot sort by that column: what to tell the user
   table?: { schema: string; name: string; pk: string[]; rest?: boolean; named?: string } // exec results: the table an editable SELECT reads; rest: it has columns that are not in the result; named: the SELECT with the schema of the table written out
 }
-export type ExecItem = ResultData & { stmt: string; label?: string; error?: string; noticeId?: string; cursor?: string; pageSize?: number; pinned?: boolean; db?: string; schema?: string } // db, schema: what the workspace was on after the run
+export type ExecItem = ResultData & { stmt: string; label?: string; error?: string; noticeId?: string; cursor?: string; pageSize?: number; pinned?: boolean; db?: string; schema?: string; n?: number } // db, schema: what the workspace was on after the run; n names the result tab in this page, whatever place it has and however often its rows are read again
 export type Meta = {
   drivers: string[]; sslModes: string[]; safeModes: string[]; operators: Record<string, string[]>
   config: { general: Record<string, any>; editor: Record<string, any>; table: Record<string, any>; sidebar: Record<string, any>; csv: { Delimiter: string; Quote: string; LineBreak: string; Decimal: string; NullAs?: string; QuoteMode?: string } }

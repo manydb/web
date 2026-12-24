@@ -1,7 +1,7 @@
 // Run: node --test tests/pending.test.mjs
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { droppedEdits, emptyPend, goneColumns, pendCount, withoutColumns, pendOf, setEdit, editedMap, leftOver, savedPart, deleteOrder, onNewRows, toggleDelete, dupVals, wholeRows, insertsBody, planBody, rowsAway, selectedRows, takeStep, discardQuestion } from '../src/utils/pending.ts'
+import { droppedEdits, emptyPend, goneColumns, pendCount, withoutColumns, pendOf, setEdit, editedMap, leftOver, savedPart, deleteOrder, onNewRows, rowsMoved, toggleDelete, dupVals, wholeRows, insertsBody, planBody, rowsAway, selectedRows, takeStep, discardQuestion } from '../src/utils/pending.ts'
 
 const cols = [{ name: 'id', pk: true }, { name: 'name' }]
 const cells = [['1', 'a'], ['2', null]]
@@ -160,4 +160,17 @@ test('values of columns that a reload no longer has are taken out and named, the
   assert.deepEqual(withoutColumns(p.edits, ['city', 'zip']), { r1: { name: 'x' } })
   assert.equal(droppedEdits(0, []), '')
   assert.equal(droppedEdits(1, ['city']), 'The table was reloaded: pending changes to rows that moved or are gone were dropped; pending values of city were dropped: the rows have no such column now')
+})
+
+test('rowsMoved: a row is its primary key, also after the key itself or its neighbours were changed', () => {
+  const cols = [{ name: 'id', pk: true }, { name: 'v' }], old = [['5', 'a'], ['6', 'b'], ['7', 'c']]
+  const next = [['7', 'b'], ['8', 'c'], ['6', 'a']] // each key went up by one, and the rows came in another order
+  const sent = { ...emptyPend(), edits: { r0: { id: '6' }, r1: { id: '7' }, r2: { id: '8' } } }
+  const to = rowsMoved(cols, old, next, sent)
+  assert.deepEqual(['r0', 'r1', 'r2'].map(to), ['r2', 'r0', 'r1'])
+  assert.equal(rowsMoved(cols, old, next)('r0'), undefined) // 5 is not there
+  assert.equal(to('n1'), undefined)
+  // deleted, and its key taken by a new row: not the same row
+  assert.equal(rowsMoved(cols, old, old, { ...emptyPend(), deletes: new Set(['r1']) })('r1'), undefined)
+  assert.equal(rowsMoved(cols, old, old, { ...emptyPend(), edits: { r1: { id: { $: 'default' } } } })('r1'), undefined) // nobody knows its key
 })

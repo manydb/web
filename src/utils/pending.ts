@@ -87,11 +87,21 @@ export function savedPart(sent: Pend, saved: number[], dels: string[] = [...sent
   }
 }
 
-// onNewRows moves changes keyed by row number to the same rows of the reloaded result, found by their primary key; lost counts the rows that are not in it, uncopied the copies whose row is not (moveSources).
-export function onNewRows(p: Pend, columns: Col[], old: (string | null)[][], next: (string | null)[][]): { p: Pend; lost: number; uncopied: number } {
-  const pk = columns.flatMap((c, i) => (c.pk ? [i] : [])), id = (r: (string | null)[] | undefined) => JSON.stringify(pk.map((i) => r?.[i] ?? null))
+// rowsMoved tells which key a server row of a result has in the rows that take their place, found by its primary key; undefined for a row that
+// is not among them. sent is what was saved between the two: a key value that was changed names the row by its new value from then on, and
+// a row that was deleted is gone, even when a new one has its key.
+export function rowsMoved(columns: Col[], old: (string | null)[][], next: (string | null)[][], sent: Pend = noPend): (key: string) => string | undefined {
+  const pk = columns.flatMap((c, i) => (c.pk ? [i] : [])), id = (r: Val[]) => JSON.stringify(pk.map((i) => r[i] ?? null))
   const at = new Map(pk.length ? next.map((r, i) => [id(r), 'r' + i]) : [])
-  const to = (k: string) => at.get(id(old[rowNo(k)]))
+  return (k) => {
+    const r = k[0] === 'r' ? old[rowNo(k)] : undefined
+    return r && !sent.deletes.has(k) ? at.get(id(columns.map((c, i) => sent.edits[k]?.[c.name] ?? r[i]))) : undefined
+  }
+}
+
+// onNewRows moves changes keyed by row number to the same rows of the reloaded result (rowsMoved); lost counts the rows that are not in it, uncopied the copies whose row is not (moveSources).
+export function onNewRows(p: Pend, columns: Col[], old: (string | null)[][], next: (string | null)[][], sent?: Pend): { p: Pend; lost: number; uncopied: number } {
+  const to = rowsMoved(columns, old, next, sent)
   const keys = new Set([...Object.keys(p.edits), ...p.deletes]), { inserts, lost: uncopied } = moveSources(p.inserts, to)
   return {
     p: { edits: Object.fromEntries(Object.entries(p.edits).flatMap(([k, v]) => (to(k) ? [[to(k)!, v]] : []))), deletes: new Set([...p.deletes].flatMap((k) => to(k) ?? [])), inserts },
