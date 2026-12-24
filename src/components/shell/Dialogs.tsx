@@ -3,7 +3,7 @@ import { ApiError, api, type Gate, type Plan, type SessionInfo } from '../../uti
 import { openInWindow } from '../../utils/binary'
 import { enterSubmits } from '../../utils/forms'
 import { raiseModal } from '../../utils/keys'
-import { askSecret, enterAnswers, isDanger, setPromptHost, typedOk, type PromptReq } from '../../utils/prompts'
+import { askMatch, askSecret, enterAnswers, isDanger, setPromptHost, typedOk, type PromptReq } from '../../utils/prompts'
 import { onPlace } from '../../utils/showing'
 import { visible } from '../../utils/visible'
 import { sqlParts } from '../../utils/bidi'
@@ -171,6 +171,10 @@ export function PlanDialog({ sid, plan, onClose, before, onApplied, onFailed }: 
   const sql = plan.statements.map((s) => s.display).join('\n')
   const send = async () => {
     setErr('')
+    if (plan.ask) { // the terminal asks the same (confirmBulk)
+      const n = String(plan.statements.length)
+      if (await askMatch(`Send ${n} statement${n === '1' ? '' : 's'}? ${plan.ask} Type ${n} to confirm`, n, onPlace(sid, plan.schema)) === null) return
+    }
     if (before && !(await before())) return
     try { await apply(plan.planId, password) } catch (e) { setErr(saveFailed(e, plan.statements)); onFailed?.(e); return }
     sent()
