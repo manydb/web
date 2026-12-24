@@ -1,10 +1,11 @@
-import { useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useContext, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { liveSort, sortBack, tableStateBody } from '../../utils/tablestate'
 import { saver } from '../../utils/draft'
 import { api, ApiError, beacon, clip, qs, recentKey, sameRef, type Column, type Filter, type FilterSet, type Meta, type ObjRef, type Plan, type ResultData, type SessionInfo, type Sort, type Val } from '../../utils/api'
 import { PlanDialog, confirm } from '../shell/Dialogs'
-import { WAITING, useSend } from '../../hooks/useSend'
+import { SendTab, WAITING, isSending, useSend } from '../../hooks/useSend'
+import { WRITTEN, isWritten, type Written } from '../../utils/written'
 import { Select } from '../shell/Select'
 import { Sql } from '../shell/Sql'
 import { apart } from '../../utils/bidi'
@@ -282,6 +283,18 @@ export function DataTab({ sid, info, meta, obj, notify, active, initFilters, aga
     window.addEventListener(DROP_ROW_EDITS, on)
     return () => window.removeEventListener(DROP_ROW_EDITS, on)
   }, [obj]) // eslint-disable-line react-hooks/exhaustive-deps
+  const tabId = useContext(SendTab)
+  const [behind, setBehind] = useState(false) // something else wrote to the table while this tab held unsent changes, which were made on the rows it shows
+  useEffect(() => setBehind(false), [rowsQ.data])
+  useEffect(() => {
+    const on = (e: Event) => {
+      if (!isWritten((e as CustomEvent<Written>).detail, sid, own, obj)) return
+      if (pending || structDirty || (cell && !cell.readOnly) || isSending(sid, [tabId])) return setBehind(true)
+      setNonce((n) => n + 1); cols.refetch()
+    }
+    window.addEventListener(WRITTEN, on)
+    return () => window.removeEventListener(WRITTEN, on)
+  })
   // the columns are read again too: the structure draft starts from them, so unsent structure changes are asked about
   const reload = async () => { if (blocked()) return; if (structDirty && !(await confirm('Discard the unsent structure changes?', undefined, 'Discard'))) return; if (await guard()) { dropPending(); setStructNote(''); setNonce((n) => n + 1); cols.refetch() } }
   const change = <T,>(set: (v: T) => void) => async (v: T) => { if (await guard()) { dropPending(); setOffset(0); set(v); if (loadQ.isError || halted) setNonce((n) => n + 1) } } // the same filters again after a load that failed or was cancelled: they are asked for again
@@ -801,6 +814,7 @@ export function DataTab({ sid, info, meta, obj, notify, active, initFilters, aga
         <button className="mt-2.5" onClick={reload}>{cancelled(loadErr) ? 'Load again' : 'Try again'}</button>
       </div>}
       {halted && !rowsQ.isFetching && view !== 'structure' && view !== 'ddl' && <div className="px-4 py-1.5 border-b border-rule text-small text-ink-2" role="status">The load was cancelled. These are the rows from before it. <button className="btn-ghost" onClick={loadHalted}>Load again</button></div>}
+      {behind && view !== 'structure' && view !== 'ddl' && <div className="px-4 py-1.5 border-b border-rule text-small text-ink-2" role="status">The rows of this table changed meanwhile. Your unsent changes were made on the ones shown here. <button className="btn-ghost" onClick={reload}>Reload</button></div>}
       {view === 'data' && (
         <div className="flex-1 min-h-38 flex">
           <div className="flex-1 min-w-0 min-h-0 flex flex-col">
@@ -896,7 +910,7 @@ export function DataTab({ sid, info, meta, obj, notify, active, initFilters, aga
       </Boundary>
       <Boundary name="This dialog" note={KEPT} dialog onClose={() => { setColForm(null); setPlan(null); setDlg(''); setToSet(null); setHmenu(null); setCmenu(null) }}>
       {colForm && <ColumnDialog sid={sid} obj={obj} col={colForm} onPlan={toolPlan} onClose={() => setColForm(null)} />}
-      {plan && <PlanDialog sid={sid} plan={plan} onClose={() => setPlan(null)} before={planOwn ? undefined : guard} onApplied={() => applied(planOwn)} onFailed={(e) => failed(e, planOwn)} />}
+      {plan && <PlanDialog sid={sid} plan={plan} staged={planOwn} onClose={() => setPlan(null)} before={planOwn ? undefined : guard} onApplied={() => applied(planOwn)} onFailed={(e) => failed(e, planOwn)} />}
       {dlg === 'export' && <ExportDialog sid={sid} dialect={info.caps.Dialect} notify={notify} onClose={() => setDlg('')} source={{ mode: 'table', ref: obj, filters: expFilters ?? filters, sort, columns: hidden.length ? visible : [], limit: expFilters ? 0 : limit, offset: expFilters ? 0 : offset }} />}
       {dlg === 'import' && <ImportDialog sid={sid} table={obj} notify={notify} onClose={() => setDlg('')} before={guard} onDone={(agreed) => { if (agreed) dropPending(); setNonce((n) => n + 1) }} />}
       {hmenu && <ItemMenu x={hmenu.x} y={hmenu.y} label={`Column ${hmenu.col}`} onClose={() => setHmenu(null)} items={menuItems(listOf(meta.menus, 'header'), {}).filter((it) => it.action !== 'show_all_columns' || hidden.length > 0)} onPick={(it) => colAct(it.action, hmenu.col)} />}

@@ -1082,7 +1082,7 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
       {explain && <ExplainDialog sid={sid} body={explain} onParams={(e) => { setExplain(null); setVars({ asked: e.body, body: explain, format: explain.paramFormat as string | undefined, explain: true, refused: e.body.refused ? e.message : undefined }) }} onSql={onSql} notify={notify} onClose={() => setExplain(null)} />}
       {dlg === 'export' && cur && <ExportDialog sid={sid} dialect={info.caps.Dialect} notify={notify} onClose={() => setDlg('')} source={{ mode: 'query', text: cur.stmt, columns: [], limit, resultId: cur.resultId, loaded: cur.cells.length, cut: cur.truncated }} />}
       {toSet && toSet.of === cur?.n && cur?.table && <SetValueDialog sid={sid} schema={cur.table.schema} col={cur.columns[toSet.col].name} dialect={info.caps.Dialect} onClose={() => setToSet(null)} onPick={(v) => pickNow.current(v)} />}
-      {plan && <PlanDialog sid={sid} plan={plan} onClose={() => setPlan(null)} onApplied={applied} onFailed={failed} />}
+      {plan && <PlanDialog sid={sid} plan={plan} staged onClose={() => setPlan(null)} onApplied={applied} onFailed={failed} />}
       {dlg === 'copyas' && <CopyAsDialog onClose={() => setDlg('')} onPick={(f) => { setDlg(''); copyRows(f) }} />}
       {dlg === 'cellsas' && <CopyAsDialog onClose={() => setDlg('')} onPick={(f) => { setDlg(''); copyCellsAs(f) }} />}
       {dlg === 'sort' && cur && <SortDialog columns={ids} sort={rsort} onClose={() => setDlg('')} onApply={(v) => { setDlg(''); setRsort(v) }} />}

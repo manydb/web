@@ -27,6 +27,13 @@ test('a failed save says what became of the changes', () => {
   assert.match(failed('Bad Gateway', {}, 502), /^It is not known/) // a proxy, not manydb
   assert.match(saveFailed(new TypeError('Failed to fetch')), /^It is not known[^]*Failed to fetch$/)
 })
+test('the plan of a tool has no rest that waits to be sent', () => {
+  const failed = (message, body, status = 400) => saveFailed(Object.assign(new Error(message), { status, body }), [], true)
+  assert.match(failed('E11000', { partial: true, saved: [0], changes: 4 }), /^1 of 4 changes saved, 3 not saved\. This preview cannot be sent again[^]*E11000$/)
+  assert.match(failed('timeout', { partial: true, unknown: true }), /^It is not known whether the changes were saved: no answer came\. This preview/)
+  assert.match(failed('ERROR: x', { partial: true }), /^A part of the changes may have been saved\. This preview/)
+  assert.equal(failed('ERROR: check', { partial: false }), 'Nothing was saved. Your changes are still here.\nERROR: check')
+})
 test('the structure page keeps what became of a change that was saved in part', () => {
   const note = (body, status = 400) => structureNote(Object.assign(new Error('Error 1452: no'), { status, body }))
   assert.equal(note({ partial: false }), '')

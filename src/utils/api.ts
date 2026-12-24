@@ -290,6 +290,8 @@ export async function watchJob(sid: string, id: string, onSnap: (j: Job) => void
 }
 export type Gate = { confirm: boolean; password: boolean }
 export type Plan = { planId: string; statements: { display: string; readOnly: boolean }[]; gate: Gate; transactions: boolean; levelLabel: string; warnings?: string[]
+  tables?: ObjRef[] // the tables that a tool's plan writes to
+  done?: string // what a tool's plan does, to say once it is applied
   ask?: string // why the number of statements has to be typed before the plan is sent (it deletes rows, or is large); empty: it has not
   schema?: string // set by the page: the schema the statements change, when that is not the current one
   // then: what the workspace does with the open tabs once the plan is applied. Set by the page that asked for the plan, not by the engine:
