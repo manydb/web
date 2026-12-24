@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { forgetTables } from './state'
 
@@ -164,6 +164,16 @@ test('a split editor: Save query stores the editor with the cursor, and closing 
   await page.getByRole('dialog').getByRole('textbox').fill('from the lower editor')
   await page.keyboard.press('Enter')
   expect((await saved).postDataJSON()).toMatchObject({ Name: 'from the lower editor', SQL: 'select 2 as lower_two' })
+  // both texts come back with a reload, and closing the tab asks before the second one goes
+  await page.waitForFunction(() => Object.values({ ...sessionStorage }).some((v) => String(v).includes('lower_two')))
+  await page.reload()
+  await expect(page.getByText('upper_one')).toBeVisible()
+  await expect(page.getByText('lower_two')).toBeVisible()
+  const close = page.getByRole('button', { name: /^Close Query/ }).last(), gone = page.getByRole('dialog', { name: /^Close Query/ })
+  await close.click()
+  await expect(gone).toContainText('The text of its second editor will be lost.')
+  await gone.getByRole('button', { name: 'Cancel' }).click()
+  await expect(page.getByText('lower_two')).toBeVisible()
   await split.click()
   await page.getByRole('dialog', { name: 'Close the lower editor?' }).getByRole('button', { name: 'Cancel' }).click()
   await expect(page.getByText('lower_two')).toBeVisible()
@@ -171,6 +181,8 @@ test('a split editor: Save query stores the editor with the cursor, and closing 
   await page.getByRole('dialog', { name: 'Close the lower editor?' }).getByRole('button', { name: 'Close editor' }).click()
   await expect(page.getByText('lower_two')).toHaveCount(0)
   await expect(page.getByText('upper_one')).toBeVisible()
+  await close.click() // one editor: closes as before
+  await expect(page.getByText('upper_one')).toHaveCount(0)
 })
 
 test.describe('browsing', () => {
@@ -1141,7 +1153,10 @@ test.describe('editing', () => {
     await page.getByRole('grid', { name: 'Query result' }).last().getByRole('gridcell', { name: '1', exact: true }).first().click({ button: 'right' })
     await page.getByRole('menuitem', { name: /^Export…/ }).click()
     await expect(page.getByRole('dialog').getByText('Only the first 600 rows are exported: the query returns more.')).toBeVisible()
-    await page.keyboard.press('Escape')
+    const got = page.waitForEvent('download')
+    await page.getByRole('dialog').getByRole('button', { name: 'Export', exact: true }).click()
+    expect((await got).suggestedFilename()).toMatch(/-first-600-rows\.csv$/)
+    await expect(page.getByText('Export saved: only the first 600 rows, the query returns more')).toBeVisible()
     await expect(order).toHaveCount(0)
     await runSQL(page, nums + 'random()')
     await button.click()
@@ -1640,6 +1655,25 @@ test.describe('tools added with the new engines', () => {
       await expect(page.getByRole('cell', { name: /shop\.db$/ })).toBeVisible()
       await expect(page.getByText('This board belongs to masked')).toBeVisible()
     } finally { await boards('DELETE', '/Bound') }
+  })
+
+  test('an exporter panel writes every row of its query, more than the row limit', async ({ page }) => {
+    await connect(page, 'shop')
+    const send = (method: string, body?: object) => page.evaluate(async ([m, b]) => {
+      const headers = { 'Content-Type': 'application/json', Authorization: 'Bearer ' + (sessionStorage.getItem('manydb-token') ?? '') }
+      return (await fetch('/api/boards/Files', { method: m as string, headers, body: b && JSON.stringify(b) })).status
+    }, [method, body] as const)
+    const Query = 'with recursive r(i) as (select 1 union all select i + 1 from r where i < 1000) select i from r'
+    expect(await send('PUT', { Name: 'Files', RefreshSecs: 0, Vars: [], Panels: [{ Title: 'All of them', Kind: 'exporter', Query, format: 'csv' }] })).toBe(200)
+    try {
+      await anything(page, 'Metrics')
+      const got = page.waitForEvent('download')
+      await page.getByRole('button', { name: 'All of them', exact: true }).click()
+      const file = await got
+      expect(file.suggestedFilename()).not.toContain('first')
+      expect(readFileSync(await file.path(), 'utf8').trim().split('\n')).toHaveLength(1001)
+      await expect(page.getByText('Export saved', { exact: true })).toBeVisible()
+    } finally { await send('DELETE') }
   })
 
   test('a panel that writes is not saved, and one that a board has already does not hide the others', async ({ page }) => {

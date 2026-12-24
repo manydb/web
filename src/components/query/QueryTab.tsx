@@ -12,7 +12,7 @@ import { selectAll, toggleBlockComment, toggleComment } from '@codemirror/comman
 import { api, ApiError, beacon, download, encPath, findObjects, postQuery, qs, saveBlob, stream, troubled, type Column, type DbObject, type ExecItem, type Gate, type Meta, type Plan, type ResultData, type SavedRef, type SessionInfo, type Sort, type Val } from '../../utils/api'
 import { BUILDER_KEYS, contextOf } from '../../utils/keys'
 import { useFocusHome } from '../shell/Layer'
-import { copyText, formatRows, plainText, type CopyFormat } from '../../utils/copy'
+import { copiedColumn, copyText, formatRows, plainText, type CopyFormat } from '../../utils/copy'
 import { ChartView } from '../parts'
 import { useVim } from './useVim'
 import { CopyAsDialog } from './CopyAsDialog'
@@ -27,6 +27,7 @@ import { Select, type SelectHandle } from '../shell/Select'
 import { Grid, show, type GridRow, type Range } from '../grid/Grid'
 import { useHeldResults } from '../grid/useHeldResults'
 import { FindBar, newFind, type FindState } from '../grid/GridFind'
+import { bestField, RowDetail } from '../grid/RowDetail'
 import { SetValueDialog } from '../grid/SetValueDialog'
 import { SortDialog } from '../grid/SortDialog'
 import { cellsAs, columnText, columnIds, rectOf, rectSize } from '../../utils/selection'
@@ -90,7 +91,7 @@ export type Built = { sql: string; write: () => Promise<string>; above: ReactNod
 // [editor] indent and indent_width: what Tab and a new line after a bracket write
 const indents = (indent: string, width: number) => [indentUnit.of(indent === 'tabs' ? '\t' : ' '.repeat(width || 4)), EditorState.tabSize.of(width || 4)]
 
-export function QueryTab({ built, onBuild, sid, info, meta, initial, notify, shown, autorun, fresh, tabKey, saved: savedTo, onText, onCancel, onDirty, onTx, onClose, onSaved, onSql }: { built?: Built; onBuild?: () => void; sid: string; info: SessionInfo; meta: Meta; initial: string; tabKey: string; notify: (m: string) => void; shown?: boolean; autorun?: boolean; fresh?: boolean; saved?: SavedRef; onText?: (t: string) => void; onCancel?: () => void; onDirty?: (dirty: boolean, lost?: number) => void; onTx?: (open: boolean) => void; onClose?: () => void; onSaved?: (q?: SavedRef) => void; onSql?: (text: string) => void }) {
+export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond, onSecond, notify, shown, autorun, fresh, tabKey, saved: savedTo, onText, onCancel, onDirty, onTx, onClose, onSaved, onSql }: { built?: Built; onBuild?: () => void; sid: string; info: SessionInfo; meta: Meta; initial: string; initSecond?: string; onSecond?: (t?: string) => void; tabKey: string; notify: (m: string) => void; shown?: boolean; autorun?: boolean; fresh?: boolean; saved?: SavedRef; onText?: (t: string) => void; onCancel?: () => void; onDirty?: (dirty: boolean, lost?: number) => void; onTx?: (open: boolean) => void; onClose?: () => void; onSaved?: (q?: SavedRef) => void; onSql?: (text: string) => void }) {
   const [vimOn, setVimOn] = useState(() => flag('manydb-vim'))
   const vim = useVim(vimOn, () => { setVimOn(false); notify('The Vim keys could not be loaded, so this editor works without them. Check that manydb is running and switch them on again, or reload the page.') })
   const vimWait = vimOn && !vim // what is typed before the keys are there would land in the text
@@ -134,6 +135,7 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, notify, sho
   const [json, setJson] = useState(false)
   const [sel, setSel] = useState<string | null>(null)
   const [cell, setCell] = useState<CellTarget | null>(null)
+  const [detail, setDetail] = useState(false), [fieldQ, setFieldQ] = useState('') // the row details of the result, and their field search
   const [vars, setVars] = useState<{ asked: Params; body: Record<string, unknown>; format?: string; explain?: boolean; refused?: string } | null>(null)
   const [dlg, setDlg] = useState<'' | 'export' | 'copyas' | 'cellsas' | 'setvalue' | 'sort'>('')
   const [cmenu, setCmenu] = useState<{ x: number; y: number } | null>(null) // the result cell menu
@@ -209,8 +211,9 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, notify, sho
   const saved = useQuery({ queryKey: ['acqueries'], queryFn: () => api<{ Name: string; SQL: string; Keywords: string[] | null }[]>('GET', '/queries'), gcTime: 0 })
   const colRef = useRef(0)
   const view = useRef<EditorView | null>(null) // the editor that has the focus
-  // split_down: a second editor stacked under the first. shortcut: its text is not saved with the tab, and a run sends the focused editor's text
-  const [second, setSecond] = useState<string | null>(null)
+  // split_down: a second editor stacked under the first. shortcut: a reload brings its text back, auto_save_tabs does not; a run sends the focused editor's text
+  const [second, setSecondState] = useState<string | null>(initSecond ?? null)
+  const setSecond = (t: string | null) => { setSecondState(t); onSecond?.(t ?? undefined) }
   const views = useRef<(EditorView | null)[]>([null, null])
   const [pane, setPane] = useState(0)
   // block_select: a rectangle grown from the cursor with the arrows (or Shift-Alt-arrows at any time)
@@ -388,6 +391,7 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, notify, sho
       export: () => { if (cur?.hasRows && !cur.error) setDlg('export'); else notify('Run a query first, then export its result') },
       copy_rows: () => copyRows('Plain'), copy_rows_as: () => { if (cur?.hasRows) setDlg('copyas') }, copy_cells: copyCell,
       copy_cells_as: () => { if (cur?.hasRows) setDlg('cellsas') }, copy_column: () => copyColumn(), column_menu: () => { if (cur?.hasRows && !chart) headerAt(Math.min(colRef.current, cur.columns.length - 1)) },
+      toggle_row_detail: () => { if (detail || (cur?.hasRows && !cur.error)) setDetail(!detail); else notify('Run a query first: the row details show a row of its result') },
       chart: () => { if (cur?.hasRows) setChart(!chart) }, load_more: loadMore, quick_look: quickLook,
       // select_next_occurrence ADDS a caret (CodeMirror keeps the earlier ranges; allowMultipleSelections is on in ext below), unlike the terminal's single jumping cursor
       select_next_occurrence: () => view.current && selectNextOccurrence(view.current), select_all_occurrences: () => view.current && selectSelectionMatches(view.current),
@@ -401,7 +405,8 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, notify, sho
     }
     const away = !cur?.hasRows || cur.error ? '' : msgView ? 'message' : json && cur.docs ? 'JSON' : chart ? 'chart' : ''
     const h = (e: Event) => { if (e.defaultPrevented) return; const a = (e as CustomEvent).detail.action
-      const why = contextOf() === 'results' || /^copy_|^(column_menu|quick_look)$/.test(a) ? rowsAway(a, away, { message: 'Message', JSON: 'Rows', chart: 'Chart', '': '' }[away], pendCount(P)) : ''
+      const on = a === 'toggle_row_detail' && !detail ? 'quick_look' : a // it shows a row, as quick look does
+      const why = contextOf() === 'results' || /^copy_|^(column_menu|quick_look)$/.test(on) ? rowsAway(on, away, { message: 'Message', JSON: 'Rows', chart: 'Chart', '': '' }[away], pendCount(P)) : ''
       if (why) { e.preventDefault(); return notify(why) }
       const f = acts[a] ?? (canEdit && contextOf() === 'results' ? resActs[a] : undefined); if (f) { e.preventDefault(); f() } }
     // plugin output of type sql lands in the editor of the visible query tab
@@ -564,7 +569,7 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, notify, sho
     if (!sortedRows.length) return notify('Nothing to copy')
     const ci = name ? ids.indexOf(name) : Math.min(colRef.current, cur.columns.length - 1)
     if (ci < 0) return
-    copyText(columnText(sortedRows.length, ci, (r, c) => cellVal(sortedRows[r], c))).then(() => notify(`Copied the values of ${ids[ci]}`), (e) => notify(String(e)))
+    copyText(columnText(sortedRows.length, ci, (r, c) => cellVal(sortedRows[r], c))).then(() => notify(copiedColumn(sortedRows.length, ids[ci], cur.truncated ? 'the query returns more' : '')), (e) => notify(String(e)))
   }
   const colAct = (action: string, col: string) => {
     switch (action) {
@@ -608,10 +613,10 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, notify, sho
 
   const exportAll = async () => {
     const list = results.flatMap((r, i) => (r.hasRows && !r.error ? [[r, i] as const] : []))
+    let cut = 0
     for (const [r, i] of list) {
-      try { const f = await download(`/sessions/${sid}/export`, { mode: 'query', format: 'csv', gzip: false, columns: [], text: r.stmt, limit, resultId: r.resultId, loaded: r.cells.length }); saveBlob(f.blob, `result-${i + 1}.csv`) } catch (e) { return notify(e instanceof Error ? e.message : String(e)) }
+      try { const f = await download(`/sessions/${sid}/export`, { mode: 'query', format: 'csv', gzip: false, columns: [], text: r.stmt, limit, resultId: r.resultId, loaded: r.cells.length }); saveBlob(f.blob, `result-${i + 1}${f.cut ? `-first-${f.cut}-rows` : ''}.csv`); if (f.cut) cut++ } catch (e) { return notify(e instanceof Error ? e.message : String(e)) }
     }
-    const cut = list.filter(([r]) => r.truncated).length
     notify(`Exported ${list.length} result tab${list.length === 1 ? '' : 's'}${cut ? `. Only the loaded rows: ${cut} of ${list.length} queries return more` : ''}`)
   }
   // Save query asks for a name each time; :w writes to the name this tab already has (asking the first time); [editor] auto_save_queries keeps writing it on every change
@@ -757,6 +762,7 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, notify, sho
   const onEditCell = (key: string, col: string, v: Val) => change((p) => setEdit(p, key, col, v))
   const addRow = () => { if (!canEdit) return; const id = nextId.current++; change((p) => ({ ...p, inserts: [...p.inserts, { id, vals: {} }] })); goTo('n' + id) }
   // the row actions cover the shift-selected rows, else the cursor row; each is one undo step
+  const selRow = gridRows.find((r) => r.key === sel)
   const picked = selectedRows(gridRows, cursor.range, sel), live = picked.filter((r) => r.state !== 'deleted')
   const keepRows = picked.length > 0 && !live.length
   const duplicate = async () => {
@@ -884,11 +890,16 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, notify, sho
           json && cur.docs ? <JsonView docs={cur.docs} /> : <>
             {find && <FindBar value={find} columns={ids} editable={canEdit} onChange={setFind} onStep={stepRes} onReplace={replaceOne} onReplaceAll={replaceAll} onClose={() => setFind(null)} />}
             {chart ? <div className="flex-1 min-h-30 flex flex-col outline-none focus-visible:shadow-[inset_0_0_0_1px_var(--accent)]" data-ctx="results" tabIndex={0} role="group" aria-label="Chart"><ChartView sid={sid} notify={notify} stmt={cur.stmt} columns={cur.columns.map((c) => c.name)} cells={cur.cells} /></div>
-              : <Grid colRef={colRef} ctx="results" columns={curCols} rows={gridRows} edited={edited} editable={canEdit} selected={sel} onSelect={setSel} onOpen={setCell} focusCell={focusCell}
+              : <div key="rows" /* not the chart's element: it had the focus, which goes to the rows when it is gone */ className="flex-1 min-h-30 min-w-0 flex"><Grid colRef={colRef} ctx="results" onSpace={() => setDetail(!detail)} columns={curCols} rows={gridRows} edited={edited} editable={canEdit} selected={sel} onSelect={setSel} onOpen={setCell} focusCell={focusCell}
                   sort={rsort} onSort={onSortCol} onHeaderMenu={(col, x, y) => setHmenu({ col, x, y })} onCellMenu={(x, y) => setCmenu({ x, y })} zebra={!!cfg(meta, 'table', 'alternatingRows', false)} spatial={cfg<boolean>(meta, 'table', 'decodeSpatial', true) !== false}
                   onCursor={(col, r) => setCursor((c) => (c.col === col && JSON.stringify(c.range) === JSON.stringify(r) ? c : { col, range: r }))} onAddRow={canEdit ? addRow : undefined}
                   empty={<p className="sticky left-0 m-0 py-14 px-8 max-w-[46ch] text-ink-2 text-title leading-normal font-sans">The query returned no rows.</p>}
-                  onFind={(d) => (d === 0 || !find ? setFind((f) => f ?? newFind()) : stepRes(d))} />}
+                  onFind={(d) => (d === 0 || !find ? setFind((f) => f ?? newFind()) : stepRes(d))} />
+                <Boundary name="Row details" dialog onClose={() => setDetail(false)}>
+                {detail && <RowDetail columns={curCols} cells={selRow?.cells ?? []} edited={selRow ? edited[selRow.key] : undefined} hasRow={!!selRow} rows={live.length} editable={canEdit && !!selRow && selRow.state !== 'deleted'}
+                  cursorCol={Math.min(cursor.col, ids.length - 1)} fieldQ={fieldQ} onFieldQ={setFieldQ} best={bestField(curCols, fieldQ, meta.config.sidebar.Matching === 'contains')} pretty={!!meta.config.table.AutoPrettyJSON}
+                  onSet={(col, v) => change((p) => live.reduce((q, r) => setEdit(q, r.key, col, v), p))} onOpen={(col) => selRow && setCell({ row: selRow.key, col, readOnly: !canEdit || selRow.state === 'deleted' })} onClose={() => setDetail(false)} />}
+                </Boundary></div>}
             <Boundary name="The editor of this cell" note={KEPT} dialog onClose={() => setCell(null)}>
             {cell && (() => {
               const r = gridRows.find((x) => x.key === cell.row), ci = ids.indexOf(cell.col), name = cur.columns[ci]?.name
