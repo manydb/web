@@ -78,7 +78,7 @@ export function formatRows(fmt: CopyFormat, cols: ResultCol[], rows: Cells, csv:
         : dialect === 'bigquery' ? '`' + id.replace(/\\/g, '\\\\').replace(/`/g, '\\`') + '`'
         : dialect === 'mysql' || dialect === 'mariadb' || dialect === 'clickhouse' ? '`' + id.replace(/`/g, '``') + '`' : '"' + id.replace(/"/g, '""') + '"')
       const bs = dialect === 'mysql' || dialect === 'mariadb' || dialect === 'clickhouse' || dialect === 'snowflake' || dialect === 'bigquery' || dialect === 'influxql' // these read \ as an escape, like db.Bind
-      const lit = (v: string | null) => (v === null ? 'NULL' : "'" + (bs ? v.replace(/\\/g, '\\\\') : v).replace(/'/g, "''") + "'")
+      const lit = (v: string | null) => (v === null ? 'NULL' : (dialect === 'mssql' && /[^\0-\x7f]/.test(v) ? "N'" : "'") + (bs ? v.replace(/\\/g, '\\\\') : v).replace(/'/g, "''") + "'") // without the N, SQL Server reads the text in the database's code page
       const text = (v: string | null) => (dialect === 'bigquery' && v !== null ? "'" + v.replace(/[\\']/g, '\\$&').replace(/\n/g, '\\n').replace(/\r/g, '\\r') + "'" : lit(v)) // '' does not escape a quote there, and a string is one line
       return rows.map((r) => `INSERT INTO ${q(table)} (${names.map(q).join(', ')}) VALUES (${r.map(text).join(', ')});`).join('\n')
     }
