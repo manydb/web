@@ -1,7 +1,7 @@
 // Run: node --test tests/copy.test.mjs
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { formatRows, parseTabs, plainText, readClip, withoutHeader } from '../src/utils/copy.ts'
+import { copiedColumn, formatRows, parseTabs, plainText, readClip, withoutHeader } from '../src/utils/copy.ts'
 import { columnText } from '../src/utils/selection.ts'
 
 test('#50: rows copied as plain text are pasted as the same cells', () => {
@@ -63,4 +63,18 @@ test('engine#926: INSERT Statement keeps text that is in no code page on SQL Ser
     assert.equal(insert('mssql', v), mssql)
     for (const d of ['postgres', 'mysql', 'oracle', 'sqlite']) assert.equal(insert(d, v), other)
   }
+})
+
+test('CSV follows null_as and decimal, as the export does (the terminal has the same cases in internal/ui/clipboard_test.go)', () => {
+  const cols = [{ name: 'n', type: 'numeric(10,2)' }, { name: 'f', type: 'double precision' }, { name: 's', type: 'text' }, { name: 'x', type: 'text' }], rows = [['-29.50', '1.25', '1.5', null]]
+  const csv = (c) => formatRows('CSV', cols, rows, c, 'postgres'), own = { Delimiter: ';', Decimal: ',', NullAs: 'NUL' }
+  assert.equal(csv({}), '-29.50,1.25,1.5,')
+  assert.equal(csv(own), '-29,50;1,25;1.5;NUL')
+  assert.equal(csv({ ...own, QuoteMode: 'always', Quote: "'" }), "'-29,50';'1,25';'1.5';'NUL'")
+  assert.equal(formatRows('CSV', [cols[3]], [[null]], {}, 'postgres'), '""')
+})
+
+test('a copied column says how many values it has, and that there are more', () => {
+  assert.equal(copiedColumn(1, 'id', ''), 'Copied 1 value of id')
+  assert.equal(copiedColumn(300, 'id', 'the query returns more'), 'Copied only the loaded 300 values of id: the query returns more')
 })

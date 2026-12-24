@@ -8,10 +8,11 @@ import { ACTIONS } from '../shell/ui'
 
 const TEXT = 20_000, BYTES = 4096 // what is shown of the start
 
-type Props = { col: string; value: string | null; loaded: string | null; readOnly?: boolean; note?: string; imagePreview?: boolean; onDone: (v: Val | undefined) => void; onAll?: () => void }
+type Props = { col: string; value: string | null; loaded: string | null; readOnly?: boolean; note?: string; imagePreview?: boolean; onDone: (v: Val | undefined) => void; onAll?: () => void; touched: { current: boolean } }
 
-export function LargeValue({ col, value, loaded, readOnly, note, imagePreview = true, onDone, onAll }: Props) {
+export function LargeValue({ col, value, loaded, readOnly, note, imagePreview = true, onDone, onAll, touched }: Props) {
   const [file, setFile] = useState(loaded) // the value of the file that was loaded; null = none
+  touched.current = file !== null
   const v = file ?? value ?? ''
   const bin = useMemo(() => isBinCell(v), [v]), n = bin ? (v.length - 2) / 2 : v.length
   const head = useMemo(() => (bin ? bytesOfHex(v.slice(2, 2 + 2 * BYTES))! : new Uint8Array()), [v, bin])

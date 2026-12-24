@@ -141,8 +141,10 @@ export async function stream(method: string, path: string, body: unknown, onEven
 // decodeName undoes a percent-encoded file name; a raw name with a stray % (100%.csv) is used as it is.
 function decodeName(n: string) { try { return decodeURIComponent(n) } catch { return n } }
 
-// download posts a request (a GET when there is no body) whose answer is a file and returns it with the name the server chose.
-export async function download(path: string, body?: unknown): Promise<{ blob: Blob; name: string }> {
+// download posts a request (a GET when there is no body) whose answer is a file and returns it with the name the server chose. cut: the file
+// holds only that many rows of its query, which returns more; 0 = it is whole. exportSaved is what to say then.
+export const exportSaved = (cut?: number) => (cut ? `Export saved: only the first ${cut.toLocaleString()} rows, the query returns more` : 'Export saved')
+export async function download(path: string, body?: unknown): Promise<{ blob: Blob; name: string; cut: number }> {
   const res = await reach(path, { method: body === undefined ? 'GET' : 'POST', headers: { Authorization: 'Bearer ' + token(), 'Content-Type': 'application/json', ...placeHeaders(path) }, body: body === undefined ? undefined : JSON.stringify(body) })
   if (!res.ok) {
     let msg = res.statusText
@@ -150,7 +152,7 @@ export async function download(path: string, body?: unknown): Promise<{ blob: Bl
     throw new ApiError(res.status, msg, {})
   }
   const m = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(res.headers.get('Content-Disposition') ?? '')
-  return { blob: await res.blob(), name: m ? decodeName(m[1]) : 'export' }
+  return { blob: await res.blob(), name: m ? decodeName(m[1]) : 'export', cut: Number(res.headers.get('X-Manydb-Cut')) || 0 }
 }
 
 // beacon sends a DELETE that survives the page going away (pagehide), where a normal fetch is cancelled.
@@ -245,7 +247,7 @@ export type ResultData = {
   pageSort?: string // a table page that is sorted only by itself, because the server cannot sort by that column: what to tell the user
   table?: { schema: string; name: string; pk: string[]; rest?: boolean; named?: string } // exec results: the table an editable SELECT reads; rest: it has columns that are not in the result; named: the SELECT with the schema of the table written out
 }
-export type ExecItem = ResultData & { stmt: string; label?: string; error?: string; noticeId?: string; cursor?: string; pageSize?: number; pinned?: boolean; db?: string; schema?: string } // db, schema: what the workspace was on after the run
+export type ExecItem = ResultData & { stmt: string; label?: string; error?: string; noticeId?: string; cursor?: string; pageSize?: number; pinned?: boolean; db?: string; schema?: string; n?: number } // db, schema: what the workspace was on after the run; n names the result tab in this page, whatever place it has and however often its rows are read again
 export type Meta = {
   drivers: string[]; sslModes: string[]; safeModes: string[]; operators: Record<string, string[]>
   config: { general: Record<string, any>; editor: Record<string, any>; table: Record<string, any>; sidebar: Record<string, any>; csv: { Delimiter: string; Quote: string; LineBreak: string; Decimal: string; NullAs?: string; QuoteMode?: string } }
@@ -255,7 +257,7 @@ export type Meta = {
   themes?: string[]; version?: string; passwordCmdPresets?: { name: string; command: string; note: string }[]
   keymap: import('./keys').Keymap
   fileBased?: string[]; defaultPorts?: Record<string, number>; queriesDir?: string; tags?: { name: string; color: string }[]
-  mcp?: { enabled: boolean; listen: string; tls: boolean }; export?: { filename: string }; ai?: { provider: string; model: string; providers?: string[] }; csvWarning?: string
+  mcp?: { enabled: boolean; listen: string; tls: boolean }; export?: { filename: string; header?: boolean }; ai?: { provider: string; model: string; providers?: string[] }; csvWarning?: string
   login?: boolean; secure?: boolean
   pluginConflicts?: string[]
   configWarnings?: string[] // numbers of config.toml that were out of range, and what is used instead
@@ -263,7 +265,7 @@ export type Meta = {
 }
 // one row of the jobs centre (GET /sessions/{sid}/jobs)
 export type JobRow = { id: string; kind: string; title: string; done: boolean; err: string; progress: number; file: string; created: string; lines: string[] }
-export type Job = { done: boolean; error: string; rows: number; batches: number; total: number; checked: number; file?: string; hits: { ref: ObjRef; count: number; filters: FilterSet; error?: string }[]; lines: string[] }
+export type Job = { done: boolean; error: string; rows: number; batches: number; total: number; checked: number; cut?: number; file?: string; hits: { ref: ObjRef; count: number; filters: FilterSet; error?: string }[]; lines: string[] }
 // watchJob follows a background job over its event stream (progress, line, done) and calls onSnap with the whole state after each event;
 // when the stream breaks it polls the job instead, so a proxy that buffers event streams only costs the live updates.
 export async function watchJob(sid: string, id: string, onSnap: (j: Job) => void, signal?: AbortSignal): Promise<Job> {
@@ -288,6 +290,7 @@ export async function watchJob(sid: string, id: string, onSnap: (j: Job) => void
 }
 export type Gate = { confirm: boolean; password: boolean }
 export type Plan = { planId: string; statements: { display: string; readOnly: boolean }[]; gate: Gate; transactions: boolean; levelLabel: string; warnings?: string[]
+  ask?: string // why the number of statements has to be typed before the plan is sent (it deletes rows, or is large); empty: it has not
   schema?: string // set by the page: the schema the statements change, when that is not the current one
   // then: what the workspace does with the open tabs once the plan is applied. Set by the page that asked for the plan, not by the engine:
   // a table that is deleted has no tab any more, and a renamed one keeps its tab under the new name
