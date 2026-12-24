@@ -115,8 +115,11 @@ export function newDef(schema: string, d: Draft, d0?: Draft): TableDef {
     if (!untouched && cs.some((c) => /^\w+$/.test(c) && !names.has(c) && !renamed.has(c))) throw new Error(`Index ${i.name.trim()} names a column that is not in the table`)
     out.Indexes.push({ Name: nameOf(i.name, i.orig), Columns: cs, Unique: i.unique, Primary: false, Algorithm: i.algorithm.trim(), Condition: i.condition.trim(), Options: i.options ?? '' })
   }
+  const deleted = new Set(d.cols.filter((c) => c.gone).map((c) => c.orig))
   for (const f of d.fks.filter((x) => !x.gone)) {
     const v = fkOf(f)
+    const loaded = d0?.fks.some((x) => x.cols === f.cols && x.orig === f.orig && (f.orig !== '' || x.refTable === f.refTable && x.refCols === f.refCols)) // SQLite's keys may have no name
+    if (loaded && v.Columns.some((c) => deleted.has(c))) continue // a deleted column takes its foreign keys with it
     if (!v.Columns.length || !v.RefTable || !v.RefColumns.length) throw new Error('Every foreign key needs columns, a referenced table and referenced columns')
     if (v.Columns.length !== v.RefColumns.length) throw new Error(`Foreign key ${v.Name || v.RefTable}: ${v.Columns.length} column(s) cannot reference ${v.RefColumns.length}`)
     if (v.Columns.some((c) => !names.has(c) && !renamed.has(c))) throw new Error(`Foreign key ${v.Name || v.RefTable} names a column that is not in the table`)
