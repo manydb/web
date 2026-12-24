@@ -149,7 +149,7 @@ const called = (r: Row) => r.name || 'without a name'
 
 // changedMeanwhile says what is different between two readings of a table
 export function changedMeanwhile(was: Draft, now: Draft): string[] {
-  const out: string[] = []
+  const out: string[] = was.name === now.name ? [] : [`it is called ${now.name} now`]
   for (const [k, what] of KINDS) {
     const a = was[k] as Row[], b = now[k] as Row[], ak = keysOf(a, a), bk = keysOf(b, b)
     b.forEach((r, i) => { const j = ak.indexOf(bk[i]); if (j < 0) out.push(`${what} ${called(r)} is new`); else if (JSON.stringify(a[j]) !== JSON.stringify(r)) out.push(`${what} ${called(r)} is another one`) })
