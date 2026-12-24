@@ -9,6 +9,7 @@ import { Dialog, GateFields, On } from '../shell/Dialogs'
 import { Select } from '../shell/Select'
 import { askNotify, desktopNotify } from '../../utils/theme'
 import { ACTIONS, ROW, msg } from '../shell/ui'
+import { written } from '../../utils/written'
 
 const ENCODINGS = [{ value: 'utf-8', label: 'UTF-8' }, { value: 'latin1', label: 'Latin-1' }, { value: 'utf-16le', label: 'UTF-16 LE' }, { value: 'utf-16be', label: 'UTF-16 BE' }, { value: 'windows-1252', label: 'Windows-1252' }]
 
@@ -146,6 +147,7 @@ export function ImportDialog({ sid, table: ref, file: dropped, onClose, before, 
     try {
       const j = await watchJob(sid, id, setJob, ac.signal)
       if (source === 'sql' || create) qc.invalidateQueries({ queryKey: ['objects', sid] }) // also after an error: a part of a SQL file may be there
+      written({ sid, tables: source === 'sql' ? null : [ref] }) // so may a part of the rows
       const done = source === 'sql' ? `Ran ${count(j.rows, 'statement')}` : `Processed ${count(j.rows, 'row')}`
       desktopNotify(j.error ? `Import failed: ${j.error}` : done)
       if (!j.error) { notify(done); onDone(agreed.current && !create) }

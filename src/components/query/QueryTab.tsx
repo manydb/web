@@ -33,7 +33,7 @@ import { SortDialog } from '../grid/SortDialog'
 import { cellsAs, columnText, columnIds, rectOf, rectSize } from '../../utils/selection'
 import { listOf, menuItems } from '../../utils/contextmenu'
 import { cfg } from '../../utils/config'
-import { downHint, READ_AGAIN, readAgain, savedOf, saveFailed } from '../../utils/failure'
+import { downHint, mayHaveSaved, READ_AGAIN, readAgain, savedOf, saveFailed } from '../../utils/failure'
 import { foldedIndexes, loadHashes, saveHashes, stmtHash } from '../../utils/folds'
 import { sensitive } from '../../utils/workspaces'
 import { ItemMenu } from '../grid/ItemMenu'
@@ -43,6 +43,7 @@ import { CellEditor, type CellTarget } from '../grid/CellEditor'
 import { ExplainDialog } from './ExplainDialog'
 import { atLimit } from '../../utils/cutlist'
 import { OBJECTS, objectsChanged } from '../../utils/objects'
+import { written } from '../../utils/written'
 import { showing, whereIs, type Place } from '../../utils/showing'
 import { keywordsFor, completionKeys, completionSource, openCompletion, preselect, type Env } from './Completion'
 import { cmTheme } from './cmtheme'
@@ -185,9 +186,18 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
   const [inTx, setInTx] = useState(false) // a transaction is open on the pinned connection (the server says, after each run)
   useEffect(() => { onTx?.(inTx) }, [inTx]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => onTx?.(false), []) // eslint-disable-line react-hooks/exhaustive-deps
+  // the statements that wrote: the open tabs of their tables read the rows again, in a transaction once it has ended
+  const writes = useRef<string[]>([])
+  const tellWrites = (d: { inTx?: boolean; wrote?: string[]; undone?: boolean }) => {
+    if (d.undone) writes.current = []
+    writes.current.push(...(d.wrote ?? []))
+    if (d.inTx || !writes.current.length) return
+    written({ sid, tables: null, texts: writes.current }); writes.current = []
+  }
   // the server pins a tab whose run starts with BEGIN and releases that pin at COMMIT / ROLLBACK (session.autoPin)
-  const txState = (d: { pinned?: boolean; inTx?: boolean; autoPinned?: boolean; objects?: boolean }) => {
+  const txState = (d: { pinned?: boolean; inTx?: boolean; autoPinned?: boolean; objects?: boolean; wrote?: string[]; undone?: boolean }) => {
     if (d.objects) objectsChanged(qc, sid)
+    tellWrites(d)
     if (d.pinned === undefined) return
     if (d.autoPinned && !pinnedRef.current) notify('This tab now keeps one connection until COMMIT or ROLLBACK')
     setPinned(!!d.pinned); setInTx(!!d.inTx)
@@ -886,11 +896,13 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
     setPlan(null); dropPend(id)
     if (pendCount(p)) setPends((m) => ({ ...m, [id]: p })) // changed since: still to send
     notify(late ? 'Changes sent. A new row was changed while it was being sent: that change is not in it' : pendCount(p) ? 'Changes sent, except what you changed since' : 'Changes sent')
+    tellWrites({ inTx, wrote: [item!.stmt] })
     refresh(item!, was.inserts.length, was)
   }
   // a commit that broke off half way: what it saved is not pending any more, the rest moves to the rows of the reloaded result
   const failed = (e: unknown) => {
     txLost(e)
+    if (mayHaveSaved(e)) tellWrites({ inTx, wrote: [sent.current.item!.stmt] })
     if (!savedOf(e).length) return
     const { item, p: all } = sent.current, id = item?.resultId ?? '', part = savedPart(all, savedOf(e), deleteOrder(all))
     const { p } = leftOver(part, pendsNow.current[id] ?? emptyPend())

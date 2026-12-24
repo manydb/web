@@ -5,7 +5,7 @@ import { saver } from '../../utils/draft'
 import { api, ApiError, beacon, clip, qs, recentKey, sameRef, type Column, type Filter, type FilterSet, type Meta, type ObjRef, type Plan, type ResultData, type SessionInfo, type Sort, type Val } from '../../utils/api'
 import { PlanDialog, confirm } from '../shell/Dialogs'
 import { SendTab, WAITING, isSending, useSend } from '../../hooks/useSend'
-import { WRITTEN, isWritten, type Written } from '../../utils/written'
+import { WRITTEN, isWritten, written, type Written } from '../../utils/written'
 import { Select } from '../shell/Select'
 import { Sql } from '../shell/Sql'
 import { apart } from '../../utils/bidi'
@@ -517,11 +517,12 @@ export function DataTab({ sid, info, meta, obj, notify, active, initFilters, aga
     try { return await api<Plan>('POST', `${base}/plan`, body()) } catch (e) { if (readAgain(e)) { setNonce((n) => n + 1); notify(READ_AGAIN) } else notify(e instanceof Error ? e.message : String(e)); return null }
   }
   // only the grid's own commit sends the staged edits; before a plan from a tool (bulk update, column edit, move column) they are asked about
+  const tell = () => written({ sid, tables: [obj], from: own })
   const applied = (own: boolean) => {
     setPlan(null); setStructNote('')
     if (!own) dropPending() // agreed to (guard)
     if (!own && renamed.current) { onRenamed?.(renamed.current); return notify(`Renamed to ${renamed.current}`) }
-    setNonce((n) => n + 1); cols.refetch()
+    setNonce((n) => n + 1); cols.refetch(); tell()
     if (own) {
       const { p, late } = leftOver(sent.current, nowRef.current)
       clearPending(p) // what was changed while the rest was on its way is still to send
@@ -540,7 +541,7 @@ export function DataTab({ sid, info, meta, obj, notify, active, initFilters, aga
   // after a save that may have arrived the rows are read again, with the changes still staged: the two can be compared. What is known to be saved is not staged any more.
   const failed = (e: unknown, own: boolean, stmts?: Plan['statements']) => {
     if (own && savedOf(e).length) { const { p } = leftOver(savedPart(sent.current, savedOf(e)), nowRef.current); clearPending(p) }
-    if (mayHaveSaved(e)) setNonce((n) => n + 1)
+    if (mayHaveSaved(e)) { setNonce((n) => n + 1); tell() }
     if (!own && view === 'structure' && mayHaveSaved(e)) { cols.refetch(); setStructNote(structureNote(e)) }
     if (stmts) notify(saveFailed(e, stmts))
   }
