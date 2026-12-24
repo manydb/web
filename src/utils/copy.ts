@@ -91,3 +91,6 @@ export function formatRows(fmt: CopyFormat, cols: ResultCol[], rows: Cells, csv:
 // a refused write (no permission, no secure context) says what to do instead of the browser's DOM text
 const NO_COPY = 'Could not copy to the clipboard. Select the text and copy it yourself.'
 export const copyText = (t: string) => (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).catch(() => { throw Object.assign(new Error(NO_COPY), { toString: () => NO_COPY }) }) // callers show String(e) or e.message
+
+// copiedColumn is what is said after Copy all column values: how many, and where the rest is when only a part is loaded
+export const copiedColumn = (n: number, column: string, more: string) => `Copied ${more ? 'only the loaded ' : ''}${n.toLocaleString()} value${n === 1 ? '' : 's'} of ${column}${more ? `: ${more}` : ''}`
