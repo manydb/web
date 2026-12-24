@@ -3,6 +3,7 @@ import { confirm } from './prompts'
 import { logoutSteps } from './logout'
 import { openSessions } from './workspaces'
 import type { Shown } from './geom'
+import type { Marks, RawText } from './rawtext'
 import { movedTo, placeHeaders, show } from './showing'
 
 // Types use the Go field names of the db/config structs (the API serializes them as-is).
@@ -244,6 +245,7 @@ export type ResultData = {
   resultId?: string; columns: ResultCol[]; cells: (string | null)[][]; docs?: string[]; affected: number
   cutId?: string // some large binary cells are cut (utils/cutcell.ts): the result on the server that has them whole
   shown?: Shown // the text of the cells that hold a geometry (utils/geom.ts)
+  notText?: Marks // the cells that hold a text that is not UTF-8 (utils/rawtext.ts)
   docsLeft?: boolean // docs was left out, because it is large: ask for it with onlyDocs
   hasRows: boolean; message?: string; durationMs: number; truncated: boolean; editable: boolean
   next?: string; prev?: string // a table page: how the server finds the page after it and the one before (Place.beside)
@@ -310,7 +312,7 @@ export type Plan = { planId: string; statements: { display: string; readOnly: bo
   // then: what the workspace does with the open tabs once the plan is applied. Set by the page that asked for the plan, not by the engine:
   // a table that is deleted has no tab any more, and a renamed one keeps its tab under the new name
   then?: { dropped?: ObjRef[]; emptied?: ObjRef[]; droppedSchema?: string; renamed?: [ObjRef, string] } }
-export type Special = { $: 'null' | 'default' | 'empty' } | { $expr: string; $advanced?: 'true' }
+export type Special = { $: 'null' | 'default' | 'empty' } | { $expr: string; $advanced?: 'true' } | RawText
 export type Val = string | null | Special
 
 // switchSchema makes name the session's current schema (both UIs' sidebar switch) and answers the new session info
