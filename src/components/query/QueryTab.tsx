@@ -39,7 +39,7 @@ import { foldedIndexes, loadHashes, saveHashes, stmtHash } from '../../utils/fol
 import { sensitive } from '../../utils/workspaces'
 import { ItemMenu } from '../grid/ItemMenu'
 import { cellMatches, findNext as findCell, replaceIn } from '../../utils/gridfind'
-import { besideCell, deleteOrder, discardQuestion, dupVals, editedMap, emptyPend, leftOver, lostSources, madeNote, onNewRows, rowsMoved, pendCount, pendOf, planBody, rowNo, rowsAway, savedPart, setEdit, toggleDelete, takeStep, selectedRows, rowsText, type Step, type Pend } from '../../utils/pending'
+import { addUnder, besideCell, deleteOrder, discardQuestion, dupVals, editedMap, emptyPend, inPlace, leftOver, lostSources, madeNote, onNewRows, rowsMoved, pendCount, pendOf, planBody, rowAbove, rowNo, rowsAway, savedPart, setEdit, storedRow, toggleDelete, takeStep, selectedRows, rowsText, withNew, type Step, type Pend } from '../../utils/pending'
 import { CellEditor, type CellTarget } from '../grid/CellEditor'
 import { ExplainDialog } from './ExplainDialog'
 import { atLimit } from '../../utils/cutlist'
@@ -776,10 +776,7 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
   }, [cur?.cells, cur?.cells?.length, cur?.columns, rsort, P.deletes]) // eslint-disable-line react-hooks/exhaustive-deps
   // the same array from render to render while nothing changed: the grid keeps what it worked out for it (a cursor key
   // re-renders this tab, and a copy of 100,000 rows per key is felt)
-  const gridRows: GridRow[] = useMemo(() => !cur ? [] : !P.inserts.length ? sortedRows : [
-    ...sortedRows,
-    ...P.inserts.map((n): GridRow => ({ key: 'n' + n.id, cells: cur.columns.map(() => ''), state: 'new' })),
-  ], [sortedRows, P.inserts.length ? P.inserts : null, cur?.columns]) // eslint-disable-line react-hooks/exhaustive-deps
+  const gridRows: GridRow[] = useMemo(() => !cur ? [] : withNew(sortedRows, P.inserts, (n) => ({ key: 'n' + n.id, cells: cur.columns.map(() => ''), state: 'new' })), [sortedRows, P.inserts.length ? P.inserts : null, cur?.columns]) // eslint-disable-line react-hooks/exhaustive-deps
   const onSortCol = (col: string, additive: boolean) => setRsort((cur0) => {
     const c = cur0.find((x) => x.Column === col), rest = additive ? cur0.filter((x) => x.Column !== col) : []
     return !c ? [...rest, { Column: col, Desc: false }] : c.Desc ? rest : [...rest, { Column: col, Desc: true }]
@@ -787,7 +784,7 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
   const record = () => { hist.current.push({ id: rid, p: pendOf(pendsNow.current, rid) }); undone.current = undone.current.filter((h) => h.id !== rid) } // a new change ends the redo chain
   const change = (f: (p: Pend) => Pend) => { record(); setPends((m) => ({ ...m, [rid]: f(m[rid] ?? emptyPend()) })) }
   const onEditCell = (key: string, col: string, v: Val) => change((p) => setEdit(p, key, col, v))
-  const addRow = () => { if (!canEdit) return; const id = nextId.current++; change((p) => ({ ...p, inserts: [...p.inserts, { id, vals: {} }] })); goTo('n' + id) }
+  const addRow = (under = sel) => { if (!canEdit) return; const id = nextId.current++; change((p) => ({ ...p, inserts: addUnder(p.inserts, [{ id, vals: {} }], under) })); goTo('n' + id) }
   // the row actions cover the shift-selected rows, else the cursor row; each is one undo step
   const selRow = gridRows.find((r) => r.key === sel)
   const picked = selectedRows(gridRows, cursor.range, sel), live = picked.filter((r) => r.state !== 'deleted')
@@ -807,7 +804,7 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
       const w = whole.get(r.key), { like, from } = r.state === 'new' ? P.inserts.find((n) => 'n' + n.id === r.key)! : { like: w?.like ?? cur?.docs?.[rowNo(r.key)], from: r.key }
       return { id: nextId.current++, like, from, vals: r.state === 'new' ? { ...edited[r.key] } : { ...dupVals(curCols, r.cells, edited[r.key], show, like), ...w?.vals } }
     })
-    change((p) => ({ ...p, inserts: [...p.inserts, ...add] })); goTo('n' + add[0].id)
+    change((p) => ({ ...p, inserts: addUnder(p.inserts, add, picked[picked.length - 1].key) })); goTo('n' + add[0].id)
     if (more.size) notify(`Duplicated with ${[...more].join(', ')}, which the result does not show`)
   }
   const delRows = () => {
@@ -816,14 +813,15 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
     change((p) => toggleDelete(p, ...picked.map((r) => r.key))); if (sel?.[0] === 'n') setSel(null)
   }
   const setValue = () => { if (!canEdit || !live.length) return notify('Select a row first'); const made = madeNote(cur?.columns[Math.min(colRef.current, ids.length - 1)]); if (made) return notify(made); setToSet({ of: cur?.n, rows: live.map((r) => r.key), col: Math.min(colRef.current, ids.length - 1) }) }
-  const step = (from: Step[], to: Step[], none: string) => { if (blocked()) return; const p = takeStep(from, to, rid, P); if (!p) return notify(none); setPends((m) => ({ ...m, [rid]: p })) }
+  const step = (from: Step[], to: Step[], none: string) => { if (blocked()) return; const p = takeStep(from, to, rid, P); if (!p) return notify(none); const above = rowAbove(gridRows, sel, p); if (above) goTo(above); setPends((m) => ({ ...m, [rid]: p })) }
   const undo = () => step(hist.current, undone.current, 'Nothing to undo')
   const redo = () => step(undone.current, hist.current, 'Nothing to redo')
   const discard = async () => { if (blocked()) return; const q = discardQuestion(pendCount(P)); if (!q || (await confirm(q, undefined, 'Discard'))) dropPend(rid) }
   const makePlan = async (): Promise<Plan | null> => {
     const item = cur!
-    sent.current = { item, p: P }
-    try { return await api<Plan>('POST', `/sessions/${sid}/plan`, planBody(rid, curCols, item.cells, P)) } catch (e) { txLost(e); if (readAgain(e)) { notify(READ_AGAIN); if (!reads.current.has(item.n!)) void refresh(item, 0) } else notify(e instanceof Error ? e.message : String(e)); return null }
+    const p = inPlace(P, gridRows)
+    sent.current = { item, p }
+    try { return await api<Plan>('POST', `/sessions/${sid}/plan`, planBody(rid, curCols, item.cells, p)) } catch (e) { txLost(e); if (readAgain(e)) { notify(READ_AGAIN); if (!reads.current.has(item.n!)) void refresh(item, 0) } else notify(e instanceof Error ? e.message : String(e)); return null }
   }
   // after a commit the statement runs again for the fresh rows (and a fresh resultId); the other result tabs stay
   // reads: the ones on their way, by result. One that is asked for again, or whose result a new run has replaced, is called off: its answer is not wanted any more
@@ -865,9 +863,10 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
     if (curNow.current?.n === n) {
       const move = rowsMoved(here.columns, here.cells, next.cells, was), same = !was && startsWith(next.cells, here.cells)
       const to = (k: string) => (k[0] === 'n' ? k : move(k) ?? (same ? k : undefined))
-      const at = shownFor.current.row, now = (at && to(at)) ?? null
+      const mine = was?.inserts.find((x) => 'n' + x.id === shownFor.current.row), row = mine ? storedRow(mine, here.columns, next.cells) : -1
+      const at = row < 0 && mine ? mine.under : shownFor.current.row, now = row < 0 ? (at && to(at)) ?? null : 'r' + row // a new row that was sent: where it is now, or the one it stood under
       if (now) shownFor.current.row = now
-      setSel(now)
+      if (mine && now) goTo(now); else setSel(now)
       setCell((c) => c && { ...c, row: to(c.row) ?? '' }) // '': the effect below closes it
       const set = toSetNow.current
       if (set?.of === n) {
@@ -974,7 +973,7 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
             {chart ? <div className="flex-1 min-h-30 flex flex-col outline-none focus-visible:shadow-[inset_0_0_0_1px_var(--accent)]" data-ctx="results" tabIndex={0} role="group" aria-label="Chart"><ChartView sid={sid} notify={notify} stmt={cur.stmt} columns={cur.columns.map((c) => c.name)} cells={cur.cells} /></div>
               : <div key="rows" /* not the chart's element: it had the focus, which goes to the rows when it is gone */ className="flex-1 min-h-30 min-w-0 flex"><Grid colRef={colRef} ctx="results" onSpace={() => setDetail(!detail)} columns={curCols} rows={gridRows} edited={edited} editable={canEdit} selected={sel} onSelect={setSel} onOpen={openCell} of={cur.resultId} focusCell={focusCell}
                   sort={rsort} onSort={onSortCol} onHeaderMenu={(col, x, y) => setHmenu({ col, x, y })} onCellMenu={(x, y) => setCmenu({ x, y })} zebra={!!cfg(meta, 'table', 'alternatingRows', false)} spatial={cfg<boolean>(meta, 'table', 'decodeSpatial', true) !== false}
-                  onCursor={(col, r) => setCursor((c) => (c.col === col && JSON.stringify(c.range) === JSON.stringify(r) ? c : { col, range: r }))} onAddRow={canEdit ? addRow : undefined}
+                  onCursor={(col, r) => setCursor((c) => (c.col === col && JSON.stringify(c.range) === JSON.stringify(r) ? c : { col, range: r }))} onAddRow={canEdit ? () => addRow(null) : undefined}
                   empty={<p className="sticky left-0 m-0 py-14 px-8 max-w-[46ch] text-ink-2 text-title leading-normal font-sans">The query returned no rows.</p>}
                   onFind={(d) => (d === 0 || !find ? setFind((f) => f ?? newFind()) : stepRes(d))} />
                 <Boundary name="Row details" dialog onClose={() => setDetail(false)}>
@@ -1072,7 +1071,7 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
       {/* editing has a row of its own: beside the tabs it pushed Send changes out of the window */}
       {canEdit && !chart && !msgView && <div className="toolbar bg-canvas text-small px-1.5! py-1!" role="toolbar" aria-label="Edit the result" onFocusCapture={noteFocus}>
         <div className="tool-group">
-          <button className={SMALL} onClick={addRow}>Add row</button>
+          <button className={SMALL} onClick={() => addRow()}>Add row</button>
           <button className={SMALL} onClick={duplicate} disabled={!picked.length}>Duplicate {rowsText(picked.length)}</button>
           <button className={SMALL} onClick={delRows} disabled={!picked.length}>{keepRows ? 'Keep' : 'Delete'} {rowsText(picked.length)}</button>
           <button className={SMALL} onClick={setValue} disabled={!live.length}>Set value</button>

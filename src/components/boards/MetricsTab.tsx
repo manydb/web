@@ -117,7 +117,7 @@ export function MetricsTab({ sid, info, shown, notify }: { sid: string; info: Se
       const j = await watchJob(runSid, job, () => {})
       if (j.error) throw new Error(j.error)
       const f = await download(`/sessions/${runSid}/jobs/${job}/file`)
-      saveBlob(f.blob, f.name); notify(exportSaved(j.cut))
+      saveBlob(f.blob, f.name); notify(exportSaved(j.cut, f.note))
     } catch (e) { notify(msg(e)) }
   }
   // refresh while the board is open and on screen, and at once when its panels change (one was added); the timer dies with the tab

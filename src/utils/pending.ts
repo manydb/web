@@ -3,7 +3,7 @@
 import type { Val } from './api'
 
 export type Edits = Record<string, Record<string, Val>>
-export type Insert = { id: number; vals: Record<string, Val>; like?: string; from?: string } // of a copy, for the types its text does not show: like = the document of the row behind it, from = the key of that row
+export type Insert = { id: number; vals: Record<string, Val>; like?: string; from?: string; under?: string } // under = the key of the loaded row it stands under (the last row without it). Of a copy, for the types its text does not show: like = the document of the row behind it, from = the key of that row
 export type Pend = { edits: Edits; deletes: Set<string>; inserts: Insert[] }
 type Col = { name: string; pk?: boolean; auto?: boolean; made?: boolean }
 
@@ -51,6 +51,37 @@ export function besideCell(columns: Col[], r: number, c: number, move: 1 | -1): 
 export function selectedRows<R extends { key: string }>(rows: R[], range: { r0: number; r1: number } | null, cursor: string | null, marked?: ReadonlySet<string>): R[] {
   if (marked?.size) { const l = rows.filter((r) => marked.has(r.key)); if (l.length) return l } // marks of rows that are gone count for nothing
   return range ? rows.slice(range.r0, range.r1 + 1) : rows.filter((r) => r.key === cursor)
+}
+
+// addUnder stages new rows right under the row with the key under, a loaded or a new one, as the terminal does; behind the last row without one.
+// What stands under the same loaded row is in the list in the order of the page.
+export function addUnder(ins: Insert[], add: Insert[], under?: string | null): Insert[] {
+  const isNew = under?.[0] === 'n', i = under ? ins.findIndex((n) => (isNew ? 'n' + n.id : n.under) === under) : -1
+  const row = isNew ? ins[i]?.under : under, at = i < 0 ? ins.length : isNew ? i + 1 : i
+  return [...ins.slice(0, at), ...(row ? add.map((n) => ({ ...n, under: row })) : add), ...ins.slice(at)]
+}
+// withNew puts the new rows between the loaded ones; one whose loaded row is not there goes last.
+export function withNew<R extends { key: string }>(rows: R[], ins: Insert[], make: (n: Insert) => R): R[] {
+  if (!ins.length) return rows
+  const by = new Map<string, Insert[]>(), out: R[] = [], placed = new Set<Insert>()
+  for (const n of ins) if (n.under) by.set(n.under, [...(by.get(n.under) ?? []), n])
+  for (const r of rows) { out.push(r); for (const n of by.get(r.key) ?? []) { out.push(make(n)); placed.add(n) } }
+  return [...out, ...ins.filter((n) => !placed.has(n)).map(make)]
+}
+// rowAbove is the row for the cursor when a step takes the new row it is on away: the one above, which it was made on. undefined when its row stays.
+export function rowAbove(rows: { key: string }[], cursor: string | null, next: Pend): string | undefined {
+  return cursor?.[0] === 'n' && !next.inserts.some((n) => 'n' + n.id === cursor) ? rows[rows.findIndex((r) => r.key === cursor) - 1]?.key : undefined
+}
+// inPlace is p with its new rows in the order of the page, which is the order the terminal sends them in.
+export function inPlace(p: Pend, rows: { key: string }[]): Pend {
+  if (p.inserts.length < 2) return p
+  const by = new Map(p.inserts.map((n) => ['n' + n.id, n]))
+  return { ...p, inserts: rows.flatMap((r) => by.get(r.key) ?? []) }
+}
+// storedRow is where a new row that was sent stands among the rows read since, found by the key that was typed; -1 when the server made the key.
+export function storedRow(n: Insert, columns: Col[], cells: (string | null)[][]): number {
+  const pk = columns.flatMap((c, i) => (c.pk ? [i] : [])), key = pk.map((i) => n.vals[columns[i].name])
+  return pk.length && key.every((v) => typeof v === 'string') ? cells.findIndex((r) => pk.every((c, i) => r[c] === key[i])) : -1
 }
 
 // toggleMarks marks rows for deletion, or unmarks them when all of them are marked already.
@@ -158,10 +189,11 @@ export const insertsBody = (ins: Insert[], rowOf: (key: string) => number) => ({
   like: ins.some((n) => n.like) ? ins.map((n) => n.like ?? '') : undefined,
   from: ins.some((n) => n.from) ? ins.map((n) => (n.from ? rowOf(n.from) : -1)) : undefined,
 })
-// moveSources gives the copies the new keys of the rows behind them after a reload; to answers undefined for a row that is not loaded
+// moveSources gives the new rows the new keys of the rows they stand under, and the copies those of the rows behind them, after a reload; to answers undefined for a row that is not loaded
 // any more. lost counts those: such a copy is sent as the text it shows.
 export function moveSources(ins: Insert[], to: (key: string) => string | undefined): { inserts: Insert[]; lost: number } {
-  const inserts = ins.map((n) => (n.from && to(n.from) !== n.from ? { ...n, from: to(n.from) } : n))
+  const moves = (k?: string) => !!k && to(k) !== k
+  const inserts = ins.map((n) => (moves(n.from) || moves(n.under) ? { ...n, ...(n.from && { from: to(n.from) }), ...(n.under && { under: to(n.under) }) } : n))
   return { inserts, lost: inserts.filter((n, i) => ins[i].from && !n.from).length }
 }
 export const lostSources = (n: number) => `The row behind ${n === 1 ? 'a copy' : `${n} copies`} is no longer loaded: check binary values and numbers in it before you send it`
