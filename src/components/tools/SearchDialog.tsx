@@ -26,12 +26,14 @@ export function SearchDialog({ sid, info, onClose, onOpen }: { sid: string; info
   useEffect(() => () => abort.current?.abort(), [])
   const run = async () => {
     setErr(''); setJob(null); setPaused(false)
+    abort.current?.abort()
+    const ac = abort.current = new AbortController() // a second Enter before the first answer, or a dialog that was closed by then: that search is not looked at any more
     try {
       const r = await api<{ job: string; total: number }>('POST', `${base}/search`, { Value: value, Op: op, Schema: info.schema, Tables: some ? picked : [] })
+      if (ac.signal.aborted) return void api('DELETE', `${base}/jobs/${r.job}`).catch(() => {})
       setId(r.job); setJob({ done: false, error: '', rows: 0, batches: 0, total: r.total, checked: 0, hits: [], lines: [] })
-      const ac = abort.current = new AbortController()
       watchJob(sid, r.job, setJob, ac.signal).catch((e) => { if (!ac.signal.aborted) setErr(msg(e)) })
-    } catch (e) { setErr(msg(e)) }
+    } catch (e) { if (!ac.signal.aborted) setErr(msg(e)) }
   }
   const stop = () => { api('DELETE', `${base}/jobs/${id}`).catch(() => {}) }
   const [paused, setPaused] = useState(false)

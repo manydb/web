@@ -56,6 +56,7 @@ export function BackupDialog({ sid, info, restore, onClose, notify }: { sid: str
   const path = `/sessions/${sid}/${restore ? 'restore' : 'backup'}`
   const opts = info.caps.Dialect === 'postgres' || info.caps.Dialect === 'mysql'
   const body = server ? { File: file, ...(restore && newDb && dbName.trim() ? { NewDatabase: dbName.trim() } : {}) } : { File: file, filename: pattern.trim() || undefined, extra: extraArgs(ticked, extra), Gzip: gzip, Format: format, DataOnly: dataOnly, SchemaOnly: schemaOnly, ...(restore && newDb && dbName.trim() ? { NewDatabase: dbName.trim(), CreateOpts: opts ? { encoding: enc.trim(), collation: col.trim() } : undefined } : {}) }
+  const asks = JSON.stringify(body), asksNow = useRef(asks); asksNow.current = asks
   const call = async (run: boolean) => {
     setErr('')
     if (run && !restore && rev?.exists && !(await confirm('That backup file already exists in the backups folder. Overwrite it?', undefined, 'Overwrite'))) return
@@ -64,7 +65,7 @@ export function BackupDialog({ sid, info, restore, onClose, notify }: { sid: str
     if (run) askNotify()
     try {
       const r = await api<Review>('POST', path, { ...body, Run: run, Confirmed: run, Password: password })
-      if (!run) return setRev(r)
+      if (!run) return asksNow.current === asks ? setRev(r) : undefined // the form was changed meanwhile: this is not the command it runs now
       setJob({ id: r.job!, data: { done: false, error: '', lines: [] } as unknown as Job })
     } catch (e) { setErr(msg(e)); if (e instanceof ApiError && e.status === 409 && e.body.gate) setRev((v) => v && { ...v, gate: e.body.gate }) }
   }

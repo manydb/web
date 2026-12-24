@@ -45,7 +45,8 @@ export function SettingsDialog({ onClose, notify }: { onClose: () => void; notif
     setBusy(true); setErr(null)
     try {
       const r = await api<{ restartKeys?: string[]; warning?: string }>('PUT', '/settings', { values: Object.fromEntries(changed.map((f) => [f.Key, edits[f.Key]])) })
-      setEdits({}); await q.refetch(); qc.invalidateQueries({ queryKey: ['meta'] })
+      setEdits((now) => Object.fromEntries(Object.entries(now).filter(([k, v]) => v !== edits[k]))) // what was typed meanwhile is still to be saved
+      await q.refetch(); qc.invalidateQueries({ queryKey: ['meta'] })
       // most settings apply at once; the server names those it reads only when it starts
       const wait = r?.restartKeys ?? []
       if (wait.length) setRestart((l) => [...new Set([...l, ...wait])]); else notify('Settings saved')
@@ -72,7 +73,7 @@ export function SettingsDialog({ onClose, notify }: { onClose: () => void; notif
             {err && <p className="mt-0 text-del" role="alert">{err.text}</p>}
             <div className="flex flex-col gap-3.5">
               {fields.filter((f) => f.Section === cur).map((f) => (
-                <FieldRow key={f.Key} f={f} value={val(f)} bad={err?.key === f.Key ? err.text : ''} onChange={(v) => { setEdits({ ...edits, [f.Key]: v }); if (err?.key === f.Key) setErr(null) }} />
+                <FieldRow key={f.Key} f={f} value={val(f)} bad={err?.key === f.Key ? err.text : ''} onChange={(v) => { setEdits((now) => ({ ...now, [f.Key]: v })); if (err?.key === f.Key) setErr(null) }} />
               ))}
             </div>
           </>}
