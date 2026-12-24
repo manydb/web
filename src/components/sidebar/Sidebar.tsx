@@ -12,6 +12,7 @@ import { buildKeyTree, flattenKeys, isFuzzy, matchName, type KeyRow } from '../.
 import { useCutList } from '../../hooks/useCutList'
 import { copyText } from '../../utils/copy'
 import { refOfKey } from '../../utils/links'
+import { systemCaps, systemNote, systemTables, type Schemas } from '../../utils/system'
 import { filterMenu, kindCaps, whyNot, type MenuItem } from '../../utils/menus'
 import { cannot } from '../shell/Logo'
 import { onPlace, whereIs } from '../../utils/showing'
@@ -30,8 +31,6 @@ const colorKey = (conn: string) => `manydb-objcolors:${conn}`
 const loadColors = (conn: string): Record<string, string> => { try { return JSON.parse(localStorage.getItem(colorKey(conn)) || '{}') } catch { return {} } }
 const SWATCHES = ['#7aa2f7', '#4fc4a0', '#e0af68', '#ff9a5c', '#f7768e', '#bb9af7']
 
-// shortcut: system schemas are recognised by name; the drivers do not flag them
-const SYSTEM_SCHEMA = /^(information_schema|pg_.*|mysql|performance_schema|sys|system|INFORMATION_SCHEMA)$/
 // a read-only connection refuses these, so its menus leave them out
 const WRITES = new Set(['new_table', 'new_schema', 'new_database', 'drop_schema', 'import', 'clone', 'rename', 'truncate', 'delete_item'])
 // the icon before a name says what kind of thing it is: a table, something that reads like one, or code
@@ -122,8 +121,9 @@ export function Sidebar({ open, collapsed, head: top, foot, sid, info, meta, onO
     return () => window.removeEventListener('manydb:action', h)
   }, [])
 
-  const schemas = useQuery({ queryKey: ['schemas', sid, info.database], queryFn: () => api<{ schemas: string[] | null }>('GET', `/sessions/${sid}/schemas`), enabled: info.caps.Schemas, gcTime: 0 })
-  useEffect(() => { if (seen && schemas.data && !schemas.data.schemas?.includes(seen)) setSeen('') }, [seen, schemas.data]) // it was dropped
+  const schemas = useQuery({ queryKey: ['schemas', sid, info.database], queryFn: () => api<Schemas>('GET', `/sessions/${sid}/schemas`), enabled: info.caps.Schemas, gcTime: 0 })
+  const listed = schemas.data && [...(schemas.data.schemas ?? []), ...(schemas.data.system ?? [])] // the server's own come last
+  useEffect(() => { if (seen && listed && !listed.includes(seen)) setSeen('') }, [seen, schemas.data]) // it was dropped
   const objects = useQuery({ queryKey: ['objects', sid, info.database, schema], queryFn: () => api<DbObject[]>('GET', `/sessions/${sid}/objects` + qs({ schema })), gcTime: 0 })
   const short = useQuery({ queryKey: ['shortcuts', sid], queryFn: () => api<{ pinned: string[]; recent: string[] }>('GET', '/state/shortcuts' + qs({ conn: info.name, session: sid })), gcTime: 0 })
   const groupsQ = useQuery({ queryKey: ['groups', sid], queryFn: () => api<{ groups: ItemGroup[] }>('GET', '/state/groups' + qs({ conn: info.name, session: sid })), gcTime: 0 })
@@ -161,6 +161,7 @@ export function Sidebar({ open, collapsed, head: top, foot, sid, info, meta, onO
   }
   // Delete / Truncate of one object asks what the terminal's form asks: its name typed, Cascade, and Restart identity on PostgreSQL
   const dropOrTruncate = async (op: 'drop' | 'truncate', o: DbObject, wasMarked = false) => {
+    if (systemTables(info.caps.Dialect, o.Schema)) return notify(systemNote(o.Schema))
     if (info.caps.NoDropKinds?.includes(o.Kind)) return notify(cannot(info.driver, `${op} a ${o.Kind}`)) // the menu does not offer it, a key still comes here
     const verb = op === 'drop' ? 'Delete' : 'Truncate'
     const typed = await askMatch(`${verb} ${o.Name}? This cannot be undone. Type its name to confirm`, o.Name, onPlace(sid, o.Schema))
@@ -178,6 +179,7 @@ export function Sidebar({ open, collapsed, head: top, foot, sid, info, meta, onO
   const bulk = async (op: 'drop' | 'truncate') => {
     const list = op === 'truncate' ? marks.filter((o) => o.Kind === 'table') : marks
     if (!list.length) return notify('Mark some tables first (space)')
+    const own = list.find((o) => systemTables(info.caps.Dialect, o.Schema)); if (own) return notify(systemNote(own.Schema))
     if (list.length === 1) return dropOrTruncate(op, list[0], true) // its name is typed: a filter may hide the marked table, and "1" does not say which it is
     const n = String(list.length)
     const typed = await askMatch(`${op === 'drop' ? 'Delete' : 'Truncate'} ${list.length} tables? This cannot be undone. Type ${n} (the number of tables) to confirm`, n, [onPlace(sid), list.map(keyOf).join(', ')].filter(Boolean).join('\n'))
@@ -226,6 +228,7 @@ export function Sidebar({ open, collapsed, head: top, foot, sid, info, meta, onO
 
   const copyName = (o: ObjRef) => copyText(o.Schema ? `${o.Schema}.${o.Name}` : o.Name).then(() => notify('Copied the name'), (e) => notify(String(e)))
   const askNewTable = async () => {
+    if (systemTables(info.caps.Dialect, schema)) return notify(systemNote(schema))
     if (info.refused?.new_table) return notify(info.refused.new_table) // the menu of MongoDB and Redis has the entry, for this answer
     const n = await ask('New table name'); if (n?.trim()) setNewTable(n.trim())
   }
@@ -265,7 +268,7 @@ export function Sidebar({ open, collapsed, head: top, foot, sid, info, meta, onO
   }
   const objectItems = (o: DbObject): [string, () => void, string?][] => {
     const inGroups = groups.filter((g) => g.items.includes(keyOf(o)))
-    const list = filterMenu(meta.menus?.sidebar_object ?? [{ label: 'Open', action: 'open' }], { kind: o.Kind, caps: kindCaps(info.caps, o.Kind), marked: marked.has(markKey(o)), inGroup: inGroups.length > 0 }).filter((it) => !info.readOnly || !WRITES.has(it.action))
+    const list = filterMenu(meta.menus?.sidebar_object ?? [{ label: 'Open', action: 'open' }], { kind: o.Kind, caps: kindCaps(systemCaps(info.caps, o.Schema), o.Kind), marked: marked.has(markKey(o)), inGroup: inGroups.length > 0 }).filter((it) => !info.readOnly || !WRITES.has(it.action))
     // one "Remove from group" entry per group the item is in
     return list.flatMap((it: MenuItem): [string, () => void, string?][] => it.action === 'group_remove'
       ? inGroups.map((g) => [inGroups.length > 1 ? `${it.label} ${g.name}` : it.label, () => doObject('group_remove:' + g.name, o)])
@@ -297,6 +300,7 @@ export function Sidebar({ open, collapsed, head: top, foot, sid, info, meta, onO
     if (!f) return
     e.preventDefault()
     if (info.refused?.import) return notify(info.refused.import)
+    if (systemTables(info.caps.Dialect, o.Schema)) return notify(systemNote(o.Schema))
     if (!importable(f.name)) return notify(`Drop a ${DATA_FILES}`)
     setTool({ kind: 'import', obj: o, file: f })
   }
@@ -368,7 +372,7 @@ export function Sidebar({ open, collapsed, head: top, foot, sid, info, meta, onO
           <button className={`btn-ghost btn-icon ${objects.isFetching ? 'motion-safe:animate-[spin_1s_linear_infinite]' : ''}`} title="Refresh the list" aria-label="Refresh the list" onClick={() => { objects.refetch(); more.refetch(); short.refetch() }}><Icon n="refresh" /></button>
         </div>
         {info.caps.Schemas && (
-          <Select className="w-full" aria-label="Schema" value={schema} onChange={setSchema} options={(schemas.data?.schemas ?? [schema]).filter((n) => sb.LoadSystemSchemas || n === schema || !SYSTEM_SCHEMA.test(n))} />
+          <Select className="w-full" aria-label="Schema" value={schema} onChange={setSchema} options={listed ?? [schema]} />
         )}
       </div>
       {(more.note || more.cut && !filter) && <div className="px-3 py-1.5 border-b border-rule text-caption leading-normal text-edit" role="status">{more.note || <>{more.total === undefined ? `Only the first ${all.length.toLocaleString()} keys` : `${all.length.toLocaleString()} of ${more.total.toLocaleString()} keys`} are listed. The filter searches all of them.</>}</div>}

@@ -68,5 +68,5 @@ test('both export dialogs ask for the INVISIBLE columns of Oracle, MySQL, MariaD
   assert.match(dialog('tools/ExportDialog.tsx'), /invisible: table && !page && invisible/)
   const several = dialog('tools/MultiExportDialog.tsx')
   assert.match(several, /structure: structure && format === 'sql', invisible, job: true/)
-  assert.match(several, /\(\['oracle', 'mysql'\]\.includes\(info\.caps\.Dialect\) \|\| info\.driver === 'cockroachdb'\) && <label[^\n]*Include INVISIBLE columns, if any/)
+  assert.match(several, /\(\['oracle', 'mysql', 'mssql'\]\.includes\(info\.caps\.Dialect\) \|\| info\.driver === 'cockroachdb'\) && <label[^\n]*Include INVISIBLE columns, if any/)
 })

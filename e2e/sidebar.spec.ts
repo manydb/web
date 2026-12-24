@@ -312,6 +312,25 @@ test('New schema and Drop schema work wherever the engine has them, not only on 
   await expect(page.getByLabel('Schema', { exact: true })).toContainText('extra')
 })
 
+test('the schemas of the server come last in the list and their tables have no entry that changes them', async ({ page }) => {
+  await page.route(/\/schemas$/, (r) => r.fulfill({ json: { schemas: ['public', 'sys'], system: ['pg_catalog'], current: 'public' } }))
+  await open(page, { objects: [{ Schema: 'pg_catalog', Name: 'pg_class', Kind: 'table', Detail: '' }], caps: { Dialect: 'postgres', Schemas: true }, refused: {}, schemaFixed: true })
+  await page.getByLabel('Schema', { exact: true }).click()
+  await expect(page.getByRole('menuitemradio')).toHaveText([/public/, /sys/, /pg_catalog/])
+  await page.getByRole('menuitemradio', { name: 'pg_catalog' }).click()
+  await expect(page.getByLabel('Schema', { exact: true })).toContainText('pg_catalog')
+  await item(page, 'pg_class').click({ button: 'right' })
+  const menu = page.getByRole('menu').first()
+  await expect(menu.getByRole('menuitem', { name: 'Show DDL' })).toBeVisible()
+  const none = async (...names: string[]) => { for (const n of names) await expect(page.getByRole('menuitem', { name: n })).toHaveCount(0) }
+  await none('Truncate…', 'Delete…', 'Rename…', 'Clone…', 'New table…')
+  await menu.getByRole('menuitem', { name: 'Export & import' }).click()
+  await expect(page.getByRole('menuitem', { name: 'Export several tables…' })).toBeVisible()
+  await none('Import into this table…')
+  await page.getByRole('menuitem', { name: 'Export several tables…' }).click()
+  await expect(page.getByRole('dialog').getByRole('button', { name: /^(public|sys|pg_catalog)$/ })).toHaveText(['public', 'sys', 'pg_catalog'])
+})
+
 test('Delete, Truncate and Mark by key act on the row with the focus, not on the one clicked before', async ({ page }) => {
   await open(page, { objects: tables(5) })
   const press = async (k: string) => { await page.keyboard.press('Control+d'); await page.keyboard.press(k) }

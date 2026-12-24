@@ -9,7 +9,6 @@ import { ACTIONS, ROW, msg } from '../shell/ui'
 import { Icon } from '../shell/Icon'
 import { enterSubmits } from '../../utils/forms'
 
-const SYSTEM_SCHEMA = /^(information_schema|pg_.*|mysql|performance_schema|sys|system|INFORMATION_SCHEMA)$/
 const at = (schema: string, name: string) => schema + '\u0000' + name
 
 function SchemaTables({ sid, schema, picked, toggle, all }: { sid: string; schema: string; picked: Set<string>; toggle: (k: string[], on: boolean) => void; all: boolean }) {
@@ -32,7 +31,8 @@ const BINARY = new Set(['xlsx', 'parquet'])
 export function MultiExportDialog({ sid, info, initial, onClose, notify }: { sid: string; info: SessionInfo; initial: { Schema: string; Name: string }[]; onClose: () => void; notify: (m: string) => void }) {
   const meta = useQuery({ queryKey: ['meta'], queryFn: () => api<Meta>('GET', '/meta'), staleTime: Infinity }).data
   const sch = useQuery({ queryKey: ['schemas', sid, info.database], queryFn: () => api<{ schemas: string[] | null }>('GET', `/sessions/${sid}/schemas`), enabled: info.caps.Schemas, gcTime: 0 })
-  const schemas = info.caps.Schemas ? (sch.data?.schemas ?? [info.schema]).filter((n) => meta?.config.sidebar.LoadSystemSchemas || n === info.schema || !SYSTEM_SCHEMA.test(n)) : ['']
+  // the server's own schemas are not in the answer's list: one is here only when it is open, or has a table that was marked
+  const schemas = info.caps.Schemas ? [...new Set([...(sch.data?.schemas ?? []), info.schema, ...initial.map((o) => o.Schema)])] : ['']
   const [picked, setPicked] = useState<Set<string>>(new Set(initial.map((o) => at(o.Schema, o.Name))))
   const [open, setOpen] = useState<Set<string>>(new Set(initial.length ? initial.map((o) => o.Schema) : [info.caps.Schemas ? info.schema : '']))
   const [format, setFormat] = useState('csv'), [gzip, setGzip] = useState(false), [structure, setStructure] = useState(false), [invisible, setInvisible] = useState(false)
@@ -81,7 +81,7 @@ export function MultiExportDialog({ sid, info, initial, onClose, notify }: { sid
       <div className={ROW}><label className={LABEL}>Format</label><Select className={FIELD} look="choice" aria-label="Format" value={format} onChange={setFormat} options={exportFormats(info.caps.Dialect)} /></div>
         {!BINARY.has(format) && <label className={CHECK}><input type="checkbox" checked={gzip} onChange={(e) => setGzip(e.target.checked)} />gzip</label>}
         {format === 'sql' && sqlStructure(info.caps.Dialect) && <label className={CHECK}><input type="checkbox" checked={structure} onChange={(e) => setStructure(e.target.checked)} />structure</label>}
-        {(['oracle', 'mysql'].includes(info.caps.Dialect) || info.driver === 'cockroachdb') && <label className={CHECK}><input type="checkbox" checked={invisible} onChange={(e) => setInvisible(e.target.checked)} />Include INVISIBLE columns, if any</label>}
+        {(['oracle', 'mysql', 'mssql'].includes(info.caps.Dialect) || info.driver === 'cockroachdb') && <label className={CHECK}><input type="checkbox" checked={invisible} onChange={(e) => setInvisible(e.target.checked)} />Include INVISIBLE columns, if any</label>}
       {format === 'csv' && <label className={CHECK}><input type="checkbox" checked={header} onChange={(e) => setHeader(e.target.checked)} />Header row</label>}
       <div className={ROW}><label className={LABEL}>File name</label><input className="flex-1 min-w-0" aria-label="File name" placeholder={`${meta?.export?.filename || '{table}'} (per table)`} value={pattern} onChange={(e) => setPattern(e.target.value)} onKeyDown={(e) => enterSubmits(e, () => !busy && list.length > 0 && go())} /></div>
       <div className={HINT}>Tokens: <code>{'{connection} {database} {table} {tag} {date} {time}'}</code>.</div>
