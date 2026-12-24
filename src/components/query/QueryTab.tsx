@@ -43,7 +43,7 @@ import { ExplainDialog } from './ExplainDialog'
 import { atLimit } from '../../utils/cutlist'
 import { OBJECTS, objectsChanged } from '../../utils/objects'
 import { showing, whereIs, type Place } from '../../utils/showing'
-import { completionKeys, completionSource, openCompletion, preselect, type Env } from './Completion'
+import { keywordsFor, completionKeys, completionSource, openCompletion, preselect, type Env } from './Completion'
 import { cmTheme } from './cmtheme'
 import { compareValues, normItem, pinIdOf, startsWith, stmtAt } from '../../utils/results'
 import { Sql } from '../shell/Sql'
@@ -657,7 +657,7 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, notify, sho
   const envRef = useRef<Env>(null as unknown as Env)
   envRef.current = {
     kind: info.caps.Editor === 'mongo' ? 'mongo' : info.caps.Editor === 'redis' ? 'redis' : 'sql',
-    objects: objs.data ?? [], saved: saved.data ?? [], keywords: info.caps.Editor === 'sql' ? (d.spec.keywords ?? '').split(/\s+/).filter(Boolean) : [],
+    objects: objs.data ?? [], saved: saved.data ?? [], keywords: keywordsFor(info.caps.Editor, d.spec.keywords),
     opts: { tables: ed.CompleteTables !== false, functions: ed.CompleteFunctions !== false, keywords: ed.CompleteKeywords !== false, prefixSchema: !!ed.PrefixSchema, addSpace: !!ed.AddSpace, upper: !!ed.UppercaseKeywords },
     findKeys: atLimit(info.caps, objs.data) ? (text, signal) => findObjects(sid, '^' + text, 50, signal).then((f) => f.Objects, () => []) : undefined,
     colsOf: (schema, table) => {
