@@ -39,7 +39,7 @@ import { Sql } from '../components/shell/Sql'
 import { Layer, MENU, at as place, menuKeys, useReturnFocus } from '../components/shell/Layer'
 import { copyText } from '../utils/copy'
 import { choose } from '../utils/going'
-import { queryLink, refOfKey, reloaded, tableLink } from '../utils/links'
+import { followed, queryLink, refOfKey, reloaded, tableLink } from '../utils/links'
 import { MODAL, Machine, canon, contextOf, display, focusTab, inTextField, keyForModal, keysLocked, modalOpen, moveFocus, noteFocus, offered } from '../utils/keys'
 import { SENDING, SendTab, isSending, stopSends } from '../hooks/useSend'
 import { carriedOf, hold, otherServer, reconnectText, stopsText, type Carried } from '../utils/carry'
@@ -75,7 +75,8 @@ export const SUPPORTED = new Set(['help', 'new_query_tab', 'new_tab', 'close_tab
 // plugin shortcuts are bindings named plugin:<plugin name> (config.KeymapWith); the web runs them through POST /plugins/run
 const supported = (a: string) => SUPPORTED.has(a) || a.startsWith('plugin:')
 
-type Body = { kind: 'table'; obj: ObjRef; filters?: FilterSet; view?: 'structure' | 'ddl'; carry?: string } | { kind: 'query'; n: number; text: string; second?: string; autorun?: boolean; saved?: SavedRef; fresh?: boolean; back?: boolean } | { kind: 'diagram'; focus?: ObjRef } | { kind: 'metrics' } | { kind: 'assistant'; first?: string } | { kind: 'builder'; first?: ObjRef; query?: Query }
+type Body = { kind: 'table'; obj: ObjRef; filters?: FilterSet; from?: FilterSet; again?: boolean; view?: 'structure' | 'ddl'; carry?: string } | { kind: 'query'; n: number; text: string; second?: string; autorun?: boolean; saved?: SavedRef; fresh?: boolean; back?: boolean } | { kind: 'diagram'; focus?: ObjRef } | { kind: 'metrics' } | { kind: 'assistant'; first?: string } | { kind: 'builder'; first?: ObjRef; query?: Query }
+// a table tab: filters = the ones it starts with, from = the ones of the link, foreign key or search hit that opened it, again = it comes back, with the filters it had
 type Tab = Body & { id: number; pane: number; name?: string } // pane 0 = left group, 1 = right group; name is a rename
 const PAGES = { builder: 'Query builder', diagram: 'Diagram', metrics: 'Metrics', assistant: 'Assistant' }
 const tabText = (t: Tab): string => (t.name ? t.name : t.kind === 'table' ? t.obj.Name : t.kind === 'query' ? `Query ${t.n}` : String(PAGES[t.kind])) // tabLabel as plain text, for accessible names
@@ -372,8 +373,9 @@ export function Workspace({ sid, target }: { sid: string; target?: Target }) {
     autosave(i.name, toAutosave(autoSave, list), (body) => api('PUT', '/state/tabs' + qs({ conn: i.name, session: sid }), body)).then(() => { tabsUnsaved.current = false },
       (e) => { if (e instanceof ApiError && !tabsUnsaved.current) { tabsUnsaved.current = true; notify(`Could not remember the open tabs: ${e.message}`) } }) // once until it works again; no answer at all is said elsewhere
   }
+  const asLeft = (t: { id: number; filters?: FilterSet }) => { const now = liveFilters.current[t.id]; return now ? { filters: now, again: true } : {} } // a table tab comes back with the filters applied last
   persistTabs.current = (carry = {}) => saveTabs(sid, {
-    tabs: tabs.map((t) => ({ ...t, id: undefined, carry: carry[t.id], ...(t.kind === 'query' ? { text: texts.current[t.id] ?? t.text, second: seconds.current[t.id], autorun: false } : t.kind === 'builder' ? { query: built.current[t.id] ?? t.query } : {}) })),
+    tabs: tabs.map((t) => ({ ...t, id: undefined, carry: carry[t.id], ...(t.kind === 'query' ? { text: texts.current[t.id] ?? t.text, second: seconds.current[t.id], autorun: false } : t.kind === 'builder' ? { query: built.current[t.id] ?? t.query } : t.kind === 'table' ? asLeft(t) : {}) })),
     active: [Math.max(0, tabs.findIndex((t) => t.id === actives[0])), Math.max(0, tabs.findIndex((t) => t.id === actives[1]))], split,
     database: showing(sid)?.database ?? i.database, // not the session's: another browser tab may have switched it since
     place: i.place,
@@ -410,7 +412,7 @@ export function Workspace({ sid, target }: { sid: string; target?: Target }) {
       if (mine && l.how === 'added') return // in a tab of its own already
       if (mine && l.how === 'replaced') { // in the place of another table: that one comes back, and this one moves to a tab of its own
         // still waiting out of sight, it comes back as it was; after a slow double click it is opened again, with the filters it had
-        const back = ghost?.by === mine.id ? ghost.tab : { ...l.was, ...(l.was.kind === 'table' ? { filters: liveFilters.current[l.was.id] ?? l.was.filters } : {}) } as Tab
+        const back = ghost?.by === mine.id ? ghost.tab : { ...l.was, ...(l.was.kind === 'table' ? asLeft(l.was) : {}) } as Tab
         clearTimeout(ghostTimer.current); setGhost(null); lastOpen.current = { id: mine.id, how: 'added' }
         setTabs((list) => { const k = list.findIndex((t) => t.id === mine.id); if (k < 0 || list.some((t) => t.id === back.id)) return list; const n = [...list]; n[k] = back; return [...n, mine] })
         return
@@ -442,7 +444,7 @@ export function Workspace({ sid, target }: { sid: string; target?: Target }) {
     setTabs((l) => l.map((t) => (t.kind === 'table' && sameRef(t.obj, o) ? { ...t, obj: { ...t.obj, Name: name } } : t)))
     objectsChanged(qc, sid)
   }
-  const openHit = (o: ObjRef, filters: FilterSet) => { addTab({ kind: 'table', obj: o, filters }) }
+  const openHit = (o: ObjRef, filters: FilterSet) => { addTab({ kind: 'table', obj: o, filters, from: filters }) }
   const newQuery = (text = '', autorun = false, q?: SavedRef, back?: boolean) => {
     const id = addTab({ kind: 'query', n: ++queries.current, text, autorun, fresh: true, back, ...(q && { name: q.Name, saved: { Path: q.Path, Name: q.Name, Folder: q.Folder, Shared: q.Shared } }) }); texts.current[id] = text
   }
@@ -496,7 +498,7 @@ export function Workspace({ sid, target }: { sid: string; target?: Target }) {
   const tabFailed = (t: Tab) => {
     const c = t.kind === 'table' ? holds.current[t.id]?.() : null
     const carry = t.kind !== 'table' ? undefined : carriedOf(t.carry) ? t.carry : c ? hold(c) : undefined
-    setTabs((l) => l.map((x) => (x.id !== t.id ? x : x.kind === 'table' ? { ...x, carry } : x.kind === 'query' ? { ...x, text: texts.current[t.id] ?? x.text, second: seconds.current[t.id], autorun: false }
+    setTabs((l) => l.map((x) => (x.id !== t.id ? x : x.kind === 'table' ? { ...x, ...asLeft(x), carry } : x.kind === 'query' ? { ...x, text: texts.current[t.id] ?? x.text, second: seconds.current[t.id], autorun: false }
       : x.kind === 'builder' ? { ...x, query: built.current[t.id] ?? x.query } : x.kind === 'assistant' ? { ...x, first: undefined } : x)))
     if (carry) markDirty(t.id, true) // the tab said on its way out that it had none
   }
@@ -613,12 +615,16 @@ export function Workspace({ sid, target }: { sid: string; target?: Target }) {
   // a link whose tab is open shows that one: the browser's Back comes to the same link again
   deepRun.current = async () => {
     if (!target) return
+    const fresh = followed()
     const open = (is: (t: Tab) => boolean) => { const t = tabsNow.current.find(is); if (t) { toPane(t.pane); setActive(t.pane, t.id) } return !!t }
     if (target.kind === 't') {
       const db = target.database, on = showing(sid)?.database ?? i.database
       if (db !== undefined && db !== on && !(await confirm(`Switch to ${db}?`, `The link is to ${target.table} on ${db}. This workspace is on ${on}.`, `Switch to ${db}`, `Stay on ${on}`) && await switchDb(db))) return
       const ref: ObjRef = { Schema: target.schema === '-' ? '' : target.schema, Name: target.table, Kind: 'table' }
-      if (open((t) => t.kind === 'table' && sameRef(t.obj, ref) && JSON.stringify(t.filters) === JSON.stringify(target.filter))) return
+      const same = (a?: FilterSet) => JSON.stringify(a) === JSON.stringify(target.filter)
+      // the filters of a link are where its tab started: Back to it shows that tab as it was left. A link that is followed anew asks for its rows
+      if (target.filter && open((t) => t.kind === 'table' && sameRef(t.obj, ref) && same(liveFilters.current[t.id] ?? t.filters))) return
+      if (!(target.filter && fresh) && open((t) => t.kind === 'table' && sameRef(t.obj, ref) && same(t.from))) return
       return target.filter ? openHit(ref, target.filter) : openObj(ref, true, undefined, true)
     }
     if (open((t) => t.kind === 'query' && t.saved?.Path === target.path)) return
@@ -1031,7 +1037,7 @@ export function Workspace({ sid, target }: { sid: string; target?: Target }) {
                 onDragOver={(e) => { if (!e.dataTransfer.types.includes('Files') || ownFileField(e)) return; e.preventDefault(); if (modalOpen()) e.dataTransfer.dropEffect = 'none' }} onDrop={(e) => dropFile(t, e)}>
                 <Boundary name="This tab" note={t.kind === 'table' ? (dirtyIds.has(t.id) ? 'Its unsent changes are kept, and are back after Try again.' : undefined) : t.kind === 'query' ? 'Its text is kept.' : undefined} onFail={() => tabFailed(t)} onClose={() => close(t.id)}>
                 <SendTab.Provider value={t.id}>
-                {t.kind === 'table' ? <DataTab sid={sid} info={i} meta={meta.data!} obj={t.obj} initFilters={t.filters} initView={t.view} carry={t.carry} onHold={(get) => { holds.current[t.id] = get }} notify={notify} active={live} onFollow={openHit} onDirty={(d, n) => markDirty(t.id, d, n)} onFilters={(f) => { liveFilters.current[t.id] = f }} onSql={newQuery} onRenamed={(n) => renamedObj(t.obj, n)} />
+                {t.kind === 'table' ? <DataTab sid={sid} info={i} meta={meta.data!} obj={t.obj} initFilters={t.filters} again={t.again} initView={t.view} carry={t.carry} onHold={(get) => { holds.current[t.id] = get }} notify={notify} active={live} onFollow={openHit} onDirty={(d, n) => markDirty(t.id, d, n)} onFilters={(f) => { liveFilters.current[t.id] = f; draft.current.touch() }} onSql={newQuery} onRenamed={(n) => renamedObj(t.obj, n)} />
                   : t.kind === 'query' ? <QueryTab onSql={newQuery} onBuild={() => openBuilder()} sid={sid} info={i} meta={meta.data!} tabKey={`${i.name}/tab${t.n}`} initial={t.text} initSecond={t.second} onSecond={(x) => { seconds.current[t.id] = x; schedule(); draft.current.touch() }} autorun={t.autorun} fresh={t.fresh} notify={notify} shown={live} onCancel={afterCancel} onText={(x) => { texts.current[t.id] = x; schedule(); draft.current.touch() }} onDirty={(d, n) => markDirty(t.id, d, n)} onTx={(x) => { txOpen.current[t.id] = x }} onClose={() => close(t.id)}
                     saved={t.saved} onSaved={(q) => setTabs((l) => l.map((x) => (x.id === t.id ? { ...x, name: q?.Name ?? x.name, saved: q } as Tab : x)))} />
                   : t.kind === 'builder' ? <BuilderTab sid={sid} info={i} meta={meta.data!} tabKey={`${i.name}/builder${t.id}`} first={t.first} initial={t.query} onQuery={(q) => { built.current[t.id] = q; draft.current.touch() }} shown={live} notify={notify} onSql={newQuery} onCancel={afterCancel} onDirty={(d, n) => markDirty(t.id, d, n)} onTx={(x) => { txOpen.current[t.id] = x }} onClose={() => close(t.id)} />
