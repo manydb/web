@@ -28,7 +28,8 @@ export function ExportDialog({ sid, dialect, source, onClose, notify }: { sid: s
   const cols = useQuery({ queryKey: ['cols', sid, table ? source.ref : null], enabled: table && dialect === 'oracle', queryFn: () => api<Column[]>('GET', `/sessions/${sid}/object/columns` + (source.mode === 'table' ? qs({ schema: source.ref.Schema, name: source.ref.Name, kind: source.ref.Kind }) : '')), gcTime: 0 })
   const unseen = (cols.data ?? []).filter((c) => c.Invisible).map((c) => c.Name) // SELECT * leaves them out, and so does the file unless asked
   const [nullAs, setNullAs] = useState('')
-  const [header, setHeader] = useState(true)
+  const [headerSet, setHeader] = useState<boolean | null>(null)
+  const header = headerSet ?? meta?.export?.header ?? true // [export] header until the box is clicked
   const [lineBreak, setLineBreak] = useState('')
   const ext = format + (gzip && !BINARY.has(format) ? '.gz' : '')
   const [name, setName] = useState('')
