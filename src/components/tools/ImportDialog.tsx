@@ -149,7 +149,7 @@ export function ImportDialog({ sid, table: ref, file: dropped, onClose, before, 
       const j = await watchJob(sid, id, setJob, ac.signal)
       if (source === 'sql' || create) qc.invalidateQueries({ queryKey: ['objects', sid] }) // also after an error: a part of a SQL file may be there
       written({ sid, tables: source === 'sql' ? null : [ref] }) // so may a part of the rows
-      const done = source === 'sql' ? `Ran ${count(j.rows, 'statement')}` : `Processed ${count(j.rows, 'row')}`
+      const done = [source === 'sql' ? `Ran ${count(j.rows, 'statement')}` : `Processed ${count(j.rows, 'row')}`, ...j.lines].join('. ') // lines: what the engine says of the file, as "0 in column id is kept as 0"
       desktopNotify(j.error ? `Import failed: ${j.error}` : done)
       if (!j.error) { notify(done); onDone(agreed.current && !create) }
     } catch (e) { if (!ac.signal.aborted) setErr(msg(e)) }
