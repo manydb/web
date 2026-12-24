@@ -90,6 +90,19 @@ export const MONGO_METHODS = ['find', 'findOne', 'aggregate', 'count', 'insertOn
 export const REDIS_COMMANDS = ('GET SET DEL MGET MSET INCR DECR INCRBY EXPIRE TTL PTTL PERSIST KEYS SCAN TYPE EXISTS RENAME COPY HGET HSET HGETALL HDEL HKEYS HVALS HLEN HMGET HINCRBY LPUSH RPUSH LPOP RPOP LRANGE LLEN LINDEX LSET LREM ' +
   'SADD SREM SMEMBERS SCARD SISMEMBER ZADD ZREM ZRANGE ZSCORE ZCARD ZRANK XADD XRANGE XLEN XREAD PUBLISH SUBSCRIBE INFO PING DBSIZE FLUSHDB FLUSHALL SELECT CONFIG CLIENT MULTI EXEC DISCARD WATCH EVAL SCRIPT OBJECT MEMORY SETEX SETNX APPEND STRLEN GETSET').split(' ')
 
+// The SQL keywords and the words of the MongoDB shell, the terminal's lists (internal/ui/lexer.go). Its parity test reads them here.
+export const SQL_KEYWORDS = ('SELECT FROM WHERE AND OR NOT NULL IS IN LIKE ILIKE BETWEEN JOIN LEFT RIGHT INNER OUTER FULL CROSS NATURAL ON USING GROUP BY ORDER HAVING LIMIT OFFSET ' +
+  'UNION ALL DISTINCT AS INSERT INTO VALUES UPDATE SET DELETE CREATE ALTER DROP TABLE VIEW INDEX UNIQUE PRIMARY KEY FOREIGN REFERENCES CONSTRAINT DEFAULT ' +
+  'CASE WHEN THEN ELSE END EXISTS ASC DESC WITH RECURSIVE RETURNING TRUNCATE BEGIN COMMIT ROLLBACK EXPLAIN ANALYZE SHOW DESCRIBE USE DATABASE SCHEMA ADD ' +
+  'COLUMN RENAME TO TRIGGER FUNCTION PROCEDURE IF TRUE FALSE CAST OVER PARTITION INTERSECT EXCEPT ANY SOME ESCAPE COLLATE TEMPORARY TEMP MATERIALIZED ' +
+  'SEQUENCE CASCADE RESTRICT GRANT REVOKE VACUUM REPLACE IGNORE ENGINE FINAL PREWHERE FORMAT SETTINGS ARRAY LATERAL FETCH FIRST NEXT ROWS ONLY FOR SHARE ' +
+  'LOCK').split(' ')
+export const MONGO_WORDS = ('db find findOne aggregate countDocuments count distinct insertOne insertMany updateOne updateMany replaceOne deleteOne deleteMany createIndex ' +
+  'dropIndex drop getIndexes getCollection getCollectionNames sort limit skip project toArray show use ObjectId ISODate NumberLong NumberInt ' +
+  'NumberDecimal true false null runCommand').split(' ')
+// keywordsFor: own is what the editor's dialect knows beside the common ones. Only those of PostgreSQL and MySQL say.
+export const keywordsFor = (editor: string, own = '') => (editor === 'mongo' ? MONGO_WORDS : editor === 'sql' ? [...SQL_KEYWORDS, ...own.split(/\s+/).filter(Boolean)] : [])
+
 // the statement around the cursor, so an alias from another statement does not leak in (statements split at ';')
 export function statementAt(doc: string, pos: number): string {
   const a = doc.lastIndexOf(';', pos - 1) + 1, b = doc.indexOf(';', pos)
@@ -149,7 +162,7 @@ export function completionSource(env: () => Env) {
         const sn = k.startsWith('snippet:') // a saved query keyworded snippet:<trigger> expands from <trigger>
         all.push({ text: sn ? k.slice(8) : k, kind: sn ? 'snippet' : 'saved', insert: q.SQL })
       }
-      if (e.opts.keywords) for (const k of e.keywords) add({ text: e.opts.upper ? k.toUpperCase() : k.toLowerCase(), kind: 'keyword' })
+      if (e.opts.keywords) for (const k of e.keywords) add({ text: e.kind === 'mongo' ? k : e.opts.upper ? k.toUpperCase() : k.toLowerCase(), kind: 'keyword' }) // the shell tells upper from lower case
     }
     const options: Completion[] = rank(word, all).map((c) => {
       const base = c.insert ?? c.text
