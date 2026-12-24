@@ -247,7 +247,7 @@ export type ResultData = {
   pageSort?: string // a table page that is sorted only by itself, because the server cannot sort by that column: what to tell the user
   table?: { schema: string; name: string; pk: string[]; rest?: boolean; named?: string } // exec results: the table an editable SELECT reads; rest: it has columns that are not in the result; named: the SELECT with the schema of the table written out
 }
-export type ExecItem = ResultData & { stmt: string; label?: string; error?: string; noticeId?: string; cursor?: string; pageSize?: number; pinned?: boolean; db?: string; schema?: string } // db, schema: what the workspace was on after the run
+export type ExecItem = ResultData & { stmt: string; label?: string; error?: string; noticeId?: string; cursor?: string; pageSize?: number; pinned?: boolean; db?: string; schema?: string; n?: number } // db, schema: what the workspace was on after the run; n names the result tab in this page, whatever place it has and however often its rows are read again
 export type Meta = {
   drivers: string[]; sslModes: string[]; safeModes: string[]; operators: Record<string, string[]>
   config: { general: Record<string, any>; editor: Record<string, any>; table: Record<string, any>; sidebar: Record<string, any>; csv: { Delimiter: string; Quote: string; LineBreak: string; Decimal: string; NullAs?: string; QuoteMode?: string } }
@@ -290,6 +290,7 @@ export async function watchJob(sid: string, id: string, onSnap: (j: Job) => void
 }
 export type Gate = { confirm: boolean; password: boolean }
 export type Plan = { planId: string; statements: { display: string; readOnly: boolean }[]; gate: Gate; transactions: boolean; levelLabel: string; warnings?: string[]
+  ask?: string // why the number of statements has to be typed before the plan is sent (it deletes rows, or is large); empty: it has not
   schema?: string // set by the page: the schema the statements change, when that is not the current one
   // then: what the workspace does with the open tabs once the plan is applied. Set by the page that asked for the plan, not by the engine:
   // a table that is deleted has no tab any more, and a renamed one keeps its tab under the new name
