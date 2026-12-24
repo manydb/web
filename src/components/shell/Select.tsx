@@ -54,8 +54,10 @@ export function Select({ value, options, onChange, className = '', id, title, di
     const items = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('[role^=menuitem]')]
     const i = items.indexOf(document.activeElement as HTMLButtonElement)
     if (e.target instanceof HTMLInputElement) { // the filter box keeps its keys, except these
-      if (e.key === 'Enter' && shown[0]) pick(shown[0].value)
-      else if (e.key === 'ArrowDown') items[0]?.focus()
+      // with nothing typed the list is on the value that is set: Enter keeps it, and Down goes to it
+      const now = t ? undefined : cur
+      if (e.key === 'Enter' && shown[0]) pick((now ?? shown[0]).value)
+      else if (e.key === 'ArrowDown') items[now ? shown.indexOf(now) : 0]?.focus()
       else if (e.key === 'Escape' || e.key === 'Tab') { close(); btn?.focus() }
       else return
     }
