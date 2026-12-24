@@ -30,6 +30,7 @@ import { FindBar, newFind, type FindState } from '../grid/GridFind'
 import { bestField, notKept, RowDetail } from '../grid/RowDetail'
 import { SetValueDialog } from '../grid/SetValueDialog'
 import { SortDialog } from '../grid/SortDialog'
+import { runScope } from '../../utils/runscope'
 import { cellsAs, columnText, columnIds, rectOf, rectSize } from '../../utils/selection'
 import { listOf, menuItems } from '../../utils/contextmenu'
 import { cfg } from '../../utils/config'
@@ -224,6 +225,7 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
   const setSecond = (t: string | null) => { setSecondState(t); onSecond?.(t ?? undefined) }
   const views = useRef<(EditorView | null)[]>([null, null])
   const [pane, setPane] = useState(0)
+  const [textPicked, setTextPicked] = useState(false) // text is selected: both run buttons run that, and say so
   // block_select: a rectangle grown from the cursor with the arrows (or Shift-Alt-arrows at any time)
   const [blockOn, setBlockOn] = useState(false)
   const blockOnRef = useRef(false); blockOnRef.current = blockOn
@@ -322,13 +324,7 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
   useEffect(() => { if (autorun) setTimeout(() => runRef.current(true)) }, []) // the assistant's Run: through the normal path, so safe mode applies
 
   // the body of a run: the selection, else the whole text (all) or the statement at the cursor. Run, the dialog for parameters and Explain all start here
-  const scope = (v: EditorView, all: boolean): Record<string, unknown> => {
-    const doc = v.state.doc.toString(), sel = v.state.selection.main
-    if (!sel.empty) return { text: v.state.sliceDoc(sel.from, sel.to) }
-    if (all) return { text: doc }
-    // the server cuts statements at byte offsets, so convert the cursor from UTF-16 units
-    return { text: doc, current: true, offset: new TextEncoder().encode(doc.slice(0, sel.head)).length }
-  }
+  const scope = (v: EditorView, all: boolean): Record<string, unknown> => runScope(v.state.doc.toString(), v.state.selection.main, all)
   const run = (all: boolean) => {
     if (built) return void built.write().then((t) => send({ text: t, vars: {} }), (e) => notify(e instanceof Error ? e.message : String(e))) // its values are final: a :name in one is not a parameter
     if (view.current) send(scope(view.current, all))
@@ -727,6 +723,12 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
     ...indents(cfg(meta, 'editor', 'indent', 'spaces'), Number(cfg(meta, 'editor', 'indentWidth', 4))),
     sqlBidi,
     completion,
+    View.updateListener.of((u) => {
+      if ((u.selectionSet || u.docChanged || u.focusChanged) && (u.view.hasFocus || u.view === view.current)) {
+        const s = u.state.selection.main
+        setTextPicked(!s.empty && !!u.state.sliceDoc(s.from, s.to).trim())
+      }
+    }),
   ], [vim, invis, wrap, completion, meta]) // eslint-disable-line react-hooks/exhaustive-deps
   const setup = useMemo(() => ({ lineNumbers: true, foldGutter: true, autocompletion: false, closeBrackets: cfg<boolean>(meta, 'editor', 'closeBraces', true) !== false, highlightActiveLine: cfg<boolean>(meta, 'editor', 'highlightCurrent', true) !== false, highlightActiveLineGutter: cfg<boolean>(meta, 'editor', 'highlightCurrent', true) !== false }), [meta])
   // a result of the database before a switch stays to read: an edit or the next rows would come from the table of the same name here
@@ -977,6 +979,8 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
   const edPx = second === null ? edH : Math.max(100, Math.round(edH * 0.64)) // each of two stacked editors is lower
   // one filled button a view: while the result shown has unsent changes it is Send changes, and Run steps back
   const staged = canEdit && !chart && !msgView && pendCount(P) > 0
+  const runAllLabel = textPicked ? 'Run selection' : 'Run all'
+  const runTitle = (all: boolean) => `${textPicked ? 'Run the selection' : all ? 'Run all' : 'Run the current statement'} (Ctrl/Cmd+${all ? 'Shift+' : ''}Enter)`
   return (
     // in a low window (a page zoomed to 200%) the editor gives way first, down to 80px; the result keeps room for a few rows, and then the tab scrolls
     <div className="flex-1 min-h-0 flex flex-col overflow-x-hidden overflow-y-auto" ref={root}>
@@ -985,8 +989,8 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
         {/* [editor] run_default decides what the primary button runs */}
         <div className={`tool-group ${TIGHT.group}`}>
         {built ? <button className={`${RUN} ${staged ? '' : 'btn-primary'}`} disabled={running || !built.sql} onClick={() => run(true)} title="Run the query (Ctrl/Cmd+Enter)"><Icon n="play" />Run</button> : <>
-        <button className={`${RUN} ${staged ? '' : 'btn-primary'}`} disabled={running} onClick={() => run(ed.RunDefault === 'all')} title={ed.RunDefault === 'all' ? 'Run all (Ctrl/Cmd+Shift+Enter)' : 'Run the current statement (Ctrl/Cmd+Enter)'}><Icon n="play" />Run{ed.RunDefault === 'all' ? ' all' : ''}</button>
-        <button disabled={running} onClick={() => run(ed.RunDefault !== 'all')} title={ed.RunDefault === 'all' ? 'Run the current statement (Ctrl/Cmd+Enter)' : 'Run all (Ctrl/Cmd+Shift+Enter)'}>{ed.RunDefault === 'all' ? 'Run current' : 'Run all'}</button></>}
+        <button className={`${RUN} ${staged ? '' : 'btn-primary'}`} disabled={running} onClick={() => run(ed.RunDefault === 'all')} title={runTitle(ed.RunDefault === 'all')}><Icon n="play" />{ed.RunDefault === 'all' ? runAllLabel : 'Run'}</button>
+        <button disabled={running} onClick={() => run(ed.RunDefault !== 'all')} title={runTitle(ed.RunDefault !== 'all')}>{ed.RunDefault === 'all' ? 'Run current' : runAllLabel}</button></>}
         <button disabled={!running} onClick={cancel}>Cancel</button>
         </div>
         <div className={`tool-group ${TIGHT.group}`}>
