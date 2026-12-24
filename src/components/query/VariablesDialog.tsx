@@ -7,12 +7,13 @@ import { ACTIONS, ROW, msg } from '../shell/ui'
 import { FIELD, HINT, LABEL } from '../tools/form'
 
 // what the server says of the parameters of a run: every name, and by statement when they are positional and several statements run
-export type Params = { params: string[]; byStatement?: { statement: string; params: string[] }[] }
+// and in full each statement that has some (a single one always), with the names they have in the run
+export type Params = { params: string[]; byStatement?: { statement: string; params: string[] }[]; statements?: { statement: string; params: string[] }[] }
 
 export const PARAM_FORMATS: [string, string][] = [['colon', ':name'], ['dollar', '$name'], ['at', '@name'], ['brace', '${name}'], ['mustache', '{{name}}'], ['question', '? (by position)']]
 
 // format picker: overrides [editor] param_format for this run; changing it asks the server which parameters the text has in that spelling.
-export function VariablesDialog({ sid, asked, verb, init, format: first_fmt, onFormat, onRun, onClose }: { sid: string; asked: Params; verb: 'Run' | 'Explain'; init: Record<string, string>; format: string; onFormat: (f: string) => Promise<Params>; onRun: (v: Record<string, string>, format: string) => void; onClose: () => void }) {
+export function VariablesDialog({ sid, asked, verb, init, format: first_fmt, onFormat, onRun, onClose }: { sid: string; asked: Params; verb: 'Run' | 'Explain'; init: Record<string, string>; format: string; onFormat: (f: string) => Promise<Params>; onRun: (v: Record<string, string>, format: string, asked: Params) => void; onClose: () => void }) {
   const [of, setOf] = useState(asked), [format, setFormat] = useState(first_fmt), [err, setErr] = useState('')
   const [vals, setVals] = useState<Record<string, string>>(Object.fromEntries(asked.params.map((n) => [n, init[n] ?? ''])))
   const want = useRef(first_fmt) // the newest format asked for: a slower answer for an older pick is dropped
@@ -24,7 +25,7 @@ export function VariablesDialog({ sid, asked, verb, init, format: first_fmt, onF
   const field = (n: string) => <div key={n} className={ROW}><label className={`${LABEL} font-mono text-small truncate`} title={n}>{n}</label><input autoFocus={n === names[0]} className={FIELD} aria-label={n} value={vals[n] ?? ''} onChange={(e) => setVals({ ...vals, [n]: e.target.value })} /></div>
   return (
     <Dialog title="Query parameters" onClose={onClose}>
-      <form onSubmit={(e) => { e.preventDefault(); onRun(vals, format) }}>
+      <form onSubmit={(e) => { e.preventDefault(); onRun(vals, format, of) }}>
         <div className={ROW}><label className={LABEL}>Format</label><Select className={FIELD} look="choice" aria-label="Parameter format" value={format} onChange={pick} options={PARAM_FORMATS.map(([value, label]) => ({ value, label }))} /></div>
         {names.length === 0 && <div className="text-ink-2 text-body">The text has no parameters in this format.</div>}
         {of.byStatement ? of.byStatement.map((s) => ( // each statement has its own ones
