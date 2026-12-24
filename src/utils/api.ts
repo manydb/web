@@ -142,9 +142,10 @@ export async function stream(method: string, path: string, body: unknown, onEven
 function decodeName(n: string) { try { return decodeURIComponent(n) } catch { return n } }
 
 // download posts a request (a GET when there is no body) whose answer is a file and returns it with the name the server chose. cut: the file
-// holds only that many rows of its query, which returns more; 0 = it is whole. exportSaved is what to say then.
-export const exportSaved = (cut?: number) => (cut ? `Export saved: only the first ${cut.toLocaleString()} rows, the query returns more` : 'Export saved')
-export async function download(path: string, body?: unknown, signal?: AbortSignal): Promise<{ blob: Blob; name: string; cut: number }> {
+// holds only that many rows of its query, which returns more; 0 = it is whole. note: what else to know of the file,
+// '' for nothing. exportSaved is what to say then.
+export const exportSaved = (cut?: number, note?: string) => (cut ? `Export saved: only the first ${cut.toLocaleString()} rows, the query returns more` : 'Export saved') + (note ? `. ${note}` : '')
+export async function download(path: string, body?: unknown, signal?: AbortSignal): Promise<{ blob: Blob; name: string; cut: number; note: string }> {
   const res = await reach(path, { signal, method: body === undefined ? 'GET' : 'POST', headers: { Authorization: 'Bearer ' + token(), 'Content-Type': 'application/json', ...placeHeaders(path) }, body: body === undefined ? undefined : JSON.stringify(body) })
   if (!res.ok) {
     let msg = res.statusText
@@ -152,7 +153,7 @@ export async function download(path: string, body?: unknown, signal?: AbortSigna
     throw new ApiError(res.status, msg, {})
   }
   const m = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(res.headers.get('Content-Disposition') ?? '')
-  return { blob: await res.blob(), name: m ? decodeName(m[1]) : 'export', cut: Number(res.headers.get('X-Manydb-Cut')) || 0 }
+  return { blob: await res.blob(), name: m ? decodeName(m[1]) : 'export', cut: Number(res.headers.get('X-Manydb-Cut')) || 0, note: decodeName(res.headers.get('X-Manydb-Note') ?? '') }
 }
 
 // beacon sends a DELETE that survives the page going away (pagehide), where a normal fetch is cancelled.
