@@ -769,6 +769,42 @@ test('a row that is duplicated, pasted or added is shown, in a table and in a re
   await check(page.getByRole('grid', { name: 'Table data' }), ['Shift+D', 'v', 'i'])
 })
 
+test('a new row stands under the row it was made on until it is sent, then where the order puts it, and the cursor goes with it', async ({ page }) => {
+  await connect(page)
+  await runSQL(page, "drop table if exists placed; create table placed (id text primary key, v text); insert into placed values ('a', 'one'), ('c', 'two'), ('e', 'three'); select id, v from placed order by id desc")
+  await page.getByRole('button', { name: 'Refresh the list' }).click()
+  const prefix = async (k: string) => { await page.keyboard.press('Control+d'); await page.keyboard.press(k) }
+  const check = async (grid: Locator, order: (ids: string[]) => string[], key: string) => {
+    const ids = () => grid.locator('[data-rk]').evaluateAll((l) => l.map((r) => (r.getAttribute('data-rk')![0] === 'n' ? '+' : '') + r.querySelector('[data-c="0"]')!.textContent))
+    const on = grid.locator('[data-rk][aria-selected=true] [data-c="0"]'), [first, mid, last] = order(['a', 'c', 'e'])
+    await expect.poll(ids).toEqual([first, mid, last])
+    await cell(grid, 1, 0).click()
+    await prefix('Shift+D'); await prefix('Shift+D') // and a copy of the copy
+    await expect.poll(ids).toEqual([first, mid, `+${mid}`, `+${mid}`, last])
+    await prefix('z')
+    await expect.poll(ids).toEqual([first, mid, `+${mid}`, last])
+    await expect(on).toHaveText(mid) // the cursor is back on the row above
+    await cell(grid, 3, 0).click()
+    await prefix('Shift+D') // the last row
+    await expect.poll(ids).toEqual([first, mid, `+${mid}`, last, `+${last}`])
+    await prefix('z')
+    await cell(grid, 2, 0).dblclick()
+    await page.getByRole('dialog').getByRole('textbox', { name: 'Value of id' }).fill(key)
+    await page.getByRole('dialog').getByRole('button', { name: 'Save', exact: true }).click()
+    await cell(grid, 2, 0).click()
+    await page.getByRole('button', { name: /^Send changes/ }).and(page.locator(':visible')).last().click()
+    await expect.poll(ids).toEqual(order(['a', 'c', 'e', key]))
+    await expect(on).toHaveText(key)
+  }
+  await page.getByRole('tab', { name: /select id, v from placed/ }).click()
+  await check(page.getByRole('grid', { name: 'Query result' }).last(), (l) => l.sort().reverse(), 'z')
+  await runSQL(page, "delete from placed where id = 'z'")
+  await item(page, 'placed').click()
+  const table = page.getByRole('grid', { name: 'Table data' })
+  await expect(cell(table, 2, 0)).toHaveText('e')
+  await check(table, (l) => l.sort(), '0')
+})
+
 test('a theme with a colour for the selected cell: only the cursor\'s cell has it, with a ring in the text colour, and the rest of the row its tint', async ({ page }) => {
   await page.route('**/api/meta', async (r) => {
     const res = await r.fetch(), meta = await res.json(), theme = await (await page.request.get('/api/theme?name=Rose%20Pine%20Dawn')).json()
