@@ -52,6 +52,7 @@ export function MultiExportDialog({ sid, info, initial, onClose, notify }: { sid
     setBusy(true); setErr('')
     const ac = abort.current = new AbortController()
     let n = 0
+    const notes: string[] = []
     try {
       for (const ref of list) {
         setState(`${++n}/${list.length}: ${ref.Name}`)
@@ -62,8 +63,9 @@ export function MultiExportDialog({ sid, info, initial, onClose, notify }: { sid
         if (j.error) throw new Error(`${ref.Name}: ${j.error}`)
         const f = await download(`/sessions/${sid}/jobs/${job}/file`, undefined, ac.signal)
         saveBlob(f.blob, f.name)
+        if (f.note) notes.push(`${ref.Name}: ${f.note}`)
       }
-      notify(`Exported ${list.length} table${list.length === 1 ? '' : 's'}, one file each`); onClose()
+      notify(`Exported ${list.length} table${list.length === 1 ? '' : 's'}, one file each${notes.map((x) => `. ${x}`).join('')}`); onClose()
     } catch (e) { if (!ac.signal.aborted) { setErr(msg(e) + (list.length > 1 ? `\n${n - 1} of ${list.length} files were saved before that.` : '')); setState(''); setBusy(false) } }
   }
   return (
