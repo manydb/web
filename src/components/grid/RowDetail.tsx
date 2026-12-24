@@ -10,6 +10,7 @@ import { isCut } from '../../utils/cutcell'
 import { hardToType, ownWay } from '../../utils/bidi'
 import { markOrder } from '../../utils/visible'
 import { Icon } from '../shell/Icon'
+import { match } from '../shell/Palette'
 import { Splitter } from '../shell/Splitter'
 
 type Props = {
@@ -31,16 +32,26 @@ const minify = (t: string) => reformat(t, 0) ?? t
 const SHOWN = 5000 // characters of a value drawn in the panel, more than fits in its box
 const isJson = (t: string) => /^\s*[{[]/.test(t) && reformat(t, 0) !== null
 
+// bestField is the column the field search goes to. [sidebar] matching picks how it matches, like the sidebar search: fuzzy (the best
+// subsequence match) or contains.
+export function bestField(columns: ResultCol[], fieldQ: string, contains: boolean): string {
+  const q = fieldQ.trim()
+  let id = '', score = Infinity
+  if (q) for (const c of columns) { const sc = match(q, c.name); if (sc >= 0 && (!contains || sc < 1000) && sc < score) { id = c.id ?? c.name; score = sc } }
+  return id
+}
+
 // RowDetail is the side panel for the cursor row: every field, edited in place. With several rows selected (shift-click / shift-arrows)
 // an edit is applied to the field in every selected row, one pending change per row. Quick values are EMPTY / NULL / DEFAULT / NOW(); JSON gets PRETTY / MINIFY.
 export function RowDetail({ columns, cells, edited, hasRow, rows, editable, cursorCol, fieldQ, onFieldQ, best, pretty, onSet, onOpen, onClose }: Props) {
   const [editing, setEditing] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
-  const follow = columns[cursorCol]?.name
+  const idOf = (c: ResultCol) => c.id ?? c.name // a query may have two columns of one name
+  const follow = columns[cursorCol] && idOf(columns[cursorCol])
   const hitRef = useRef<HTMLDivElement | null>(null)
   const under = useRef<HTMLPreElement>(null) // the coloured copy of a JSON value being edited
   useEffect(() => { hitRef.current?.scrollIntoView({ block: 'nearest' }) }, [follow, best])
-  const begin = (name: string, val: string | null) => { if (!editable) return; if (manyLines(val) || isLarge(val) || isCut(val) || hardToType(val ?? '')) return onOpen(name); setEditing(name); setDraft(val ?? '') }
+  const begin = (id: string, val: string | null) => { if (!editable) return; if (manyLines(val) || isLarge(val) || isCut(val) || hardToType(val ?? '')) return onOpen(id); setEditing(id); setDraft(val ?? '') }
   const commit = (name: string, val: string | null) => { setEditing(null); const v = keepBreaks(val ?? '', draft); if (v !== (val ?? '')) onSet(name, v) }
   const quick = (name: string, v: Val) => { setEditing(null); onSet(name, v) }
   return (
@@ -52,14 +63,14 @@ export function RowDetail({ columns, cells, edited, hasRow, rows, editable, curs
       <div className="overflow-auto overscroll-contain flex-1 border-t border-rule">
         {!hasRow && <div className="px-3.5 py-3 text-ink-2">Select a row to see its fields.</div>}
         {hasRow && columns.map((c, i) => {
-          const ed = edited?.[c.name], hit = best === c.name || (!best && follow === c.name)
+          const id = idOf(c), ed = edited?.[c.name], hit = best === id || (!best && follow === id)
           const val = show(ed, cells[i])
-          const open = editing === c.name
+          const open = editing === id
           return (
-            <div key={c.name} ref={hit ? hitRef : undefined} aria-current={hit || undefined} data-edited={ed !== undefined ? '' : undefined} className={`pl-3.5 pr-2.5 py-[7px] border-b border-hair ${editable && !open ? 'cursor-pointer' : ''} ${ed !== undefined ? 'shadow-[inset_2px_0_0_var(--edit)]' : ''} ${hit ? 'bg-tint' : editable && !open ? 'hover:bg-hover' : ''}`}
-              onClick={() => !open && begin(c.name, val)} title={editable && !open ? 'Click to edit' : undefined}>
+            <div key={id} ref={hit ? hitRef : undefined} aria-current={hit || undefined} data-edited={ed !== undefined ? '' : undefined} className={`pl-3.5 pr-2.5 py-[7px] border-b border-hair ${editable && !open ? 'cursor-pointer' : ''} ${ed !== undefined ? 'shadow-[inset_2px_0_0_var(--edit)]' : ''} ${hit ? 'bg-tint' : editable && !open ? 'hover:bg-hover' : ''}`}
+              onClick={() => !open && begin(id, val)} title={editable && !open ? 'Click to edit' : undefined}>
               <div className="font-mono text-small text-ink-2 min-h-6 flex items-center gap-[5px]">{c.pk && <Icon n="key" size={8} className="text-accent-ink" />}<span className="font-medium wrap-anywhere"><bdi>{markOrder(c.name)}</bdi></span><span className="text-ink-3 text-caption flex-1 min-w-0 ml-[3px] truncate">{c.type}</span>
-                {editable && <button className="btn-ghost btn-icon" aria-label={`Open ${c.name} in the editor`} title="Open in the editor" onClick={(e) => { e.stopPropagation(); setEditing(null); onOpen(c.name) }}><Icon n="pencil" /></button>}</div>
+                {editable && <button className="btn-ghost btn-icon" aria-label={`Open ${c.name} in the editor`} title="Open in the editor" onClick={(e) => { e.stopPropagation(); setEditing(null); onOpen(id) }}><Icon n="pencil" /></button>}</div>
               {open ? (
                 <div onClick={(e) => e.stopPropagation()}>
                   {/* JSON keeps the colours it is shown in while it is edited: the textarea's text is transparent over a coloured
