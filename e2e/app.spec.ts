@@ -1676,6 +1676,31 @@ test.describe('tools added with the new engines', () => {
     } finally { await send('DELETE') }
   })
 
+  test('a board that takes longer than its refresh time is read once at a time, shows its numbers, and stops when it is closed', async ({ page }) => {
+    await connect(page, 'shop')
+    const send = (method: string, body?: object) => page.evaluate(async ([m, b]) => {
+      const headers = { 'Content-Type': 'application/json', Authorization: 'Bearer ' + (sessionStorage.getItem('manydb-token') ?? '') }
+      return (await fetch('/api/boards/Slow', { method: m as string, headers, body: b && JSON.stringify(b) })).status
+    }, [method, body] as const)
+    expect(await send('PUT', { Name: 'Slow', RefreshSecs: 1, Vars: [], Panels: [{ Title: 'People', Kind: 'number', Query: 'SELECT count(*) FROM customers' }] })).toBe(200)
+    let on = 0, most = 0, asked = 0, stopped = 0
+    page.on('requestfailed', (r) => { if (r.url().endsWith('/boards/run')) stopped++ })
+    await page.route('**/boards/run', async (r) => { asked++; most = Math.max(most, ++on); await new Promise((d) => setTimeout(d, 3500)); on--; await r.continue().catch(() => {}) })
+    try {
+      await anything(page, 'Metrics')
+      await expect(page.getByText('Reading the panels…')).toBeVisible()
+      await expect(page.getByText(/^Running for \d+ s$/)).toBeVisible()
+      await page.getByRole('button', { name: 'Refresh', exact: true }).click() // the same panels are on their way
+      const panel = page.locator('section').filter({ has: page.getByRole('button', { name: 'Run People alone' }) })
+      await expect(panel).toContainText('4')
+      expect([asked, most, stopped]).toEqual([1, 1, 0])
+      await expect.poll(() => asked).toBe(2) // the next tick
+      await expect(panel).toContainText('4') // the last numbers stay
+      await page.getByRole('button', { name: 'Close Metrics' }).click()
+      await expect.poll(() => stopped).toBe(1)
+    } finally { await page.unroute('**/boards/run'); await send('DELETE') }
+  })
+
   test('a panel that writes is not saved, and one that a board has already does not hide the others', async ({ page }) => {
     await connect(page, 'shop')
     const put = (panels: object[]) => page.evaluate(async (Panels) => { // without the session, as a file written by hand
