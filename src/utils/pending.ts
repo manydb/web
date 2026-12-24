@@ -5,7 +5,7 @@ import type { Val } from './api'
 export type Edits = Record<string, Record<string, Val>>
 export type Insert = { id: number; vals: Record<string, Val>; like?: string; from?: string; under?: string } // under = the key of the loaded row it stands under (the last row without it). Of a copy, for the types its text does not show: like = the document of the row behind it, from = the key of that row
 export type Pend = { edits: Edits; deletes: Set<string>; inserts: Insert[] }
-type Col = { name: string; pk?: boolean; auto?: boolean; made?: boolean }
+type Col = { name: string; pk?: boolean; auto?: boolean; computed?: boolean }
 
 export const emptyPend = (): Pend => ({ edits: {}, deletes: new Set(), inserts: [] })
 // pendOf is the pending state of result id: its own, or the one empty state all unchanged results share. It has to be
@@ -32,8 +32,8 @@ export function editedMap(p: Pend): Edits {
   return m
 }
 
-// madeNote says why the cells of a generated column take no value, '' for any other column (Grid.fixed in the engine's internal/ui)
-export const madeNote = (c: Col | undefined) => (c?.made ? `${c.name} is a generated column: the server computes its value from the others` : '')
+// computedNote says why the cells of a generated column take no value, '' for any other column (Grid.fixed in the engine's internal/ui)
+export const computedNote = (c: Col | undefined) => (c?.computed ? `${c.name} is a generated column: the server computes its value` : '')
 
 // besideCell is the cell that Tab goes to from (r, c), and Shift+Tab with -1: at the ends of a row the neighbouring one, and never a
 // generated column. The row may be one that is not there.
@@ -41,7 +41,7 @@ export function besideCell(columns: Col[], r: number, c: number, move: 1 | -1): 
   for (let n = 0; n < columns.length; n++) {
     c += move
     if (c >= columns.length) { c = 0; r++ } else if (c < 0) { c = columns.length - 1; r-- }
-    if (!columns[c].made) break
+    if (!columns[c].computed) break
   }
   return { r, c }
 }

@@ -5,7 +5,7 @@ import { prettyJson, show } from './Grid'
 import { reformat } from '../../utils/jsonText'
 import { keepBreaks } from '../../utils/lineBreaks'
 import { manyLines } from '../../utils/failure'
-import { madeNote } from '../../utils/pending'
+import { computedNote } from '../../utils/pending'
 import { isLarge } from '../../utils/binary'
 import { isCut } from '../../utils/cutcell'
 import { hardToType, ownWay } from '../../utils/bidi'
@@ -61,7 +61,7 @@ export function RowDetail({ columns, cells, edited, row, rows, editable, cursorC
     setEditing(null)
     if (draft !== editing.was) onLost(editing.name)
   }, [row]) // eslint-disable-line react-hooks/exhaustive-deps
-  const begin = (c: ResultCol, id: string, val: string | null) => { if (!editable || c.made) return; if (manyLines(val) || isLarge(val) || isCut(val) || hardToType(val ?? '')) return onOpen(id); setEditing({ row: row!, id, name: c.name, was: val ?? '' }); setDraft(val ?? '') }
+  const begin = (c: ResultCol, id: string, val: string | null) => { if (!editable || c.computed) return; if (manyLines(val) || isLarge(val) || isCut(val) || hardToType(val ?? '')) return onOpen(id); setEditing({ row: row!, id, name: c.name, was: val ?? '' }); setDraft(val ?? '') }
   const commit = (name: string) => { const was = editing?.was ?? ''; setEditing(null); const v = keepBreaks(was, draft); if (v !== was) onSet(name, v) }
   const quick = (name: string, v: Val) => { setEditing(null); onSet(name, v) }
   return (
@@ -73,13 +73,13 @@ export function RowDetail({ columns, cells, edited, row, rows, editable, cursorC
       <div className="overflow-auto overscroll-contain flex-1 border-t border-rule">
         {!hasRow && <div className="px-3.5 py-3 text-ink-2">Select a row to see its fields.</div>}
         {hasRow && columns.map((c, i) => {
-          const can = editable && !c.made // a generated column is only looked at
+          const can = editable && !c.computed // a generated column is only looked at
           const id = idOf(c), ed = edited?.[c.name], hit = best === id || (!best && follow === id)
           const val = show(ed, cells[i])
           const open = editing?.id === id && editing.row === row
           return (
             <div key={id} ref={hit ? hitRef : undefined} aria-current={hit || undefined} data-edited={ed !== undefined ? '' : undefined} className={`pl-3.5 pr-2.5 py-[7px] border-b border-hair ${can && !open ? 'cursor-pointer' : ''} ${ed !== undefined ? 'shadow-[inset_2px_0_0_var(--edit)]' : ''} ${hit ? 'bg-tint' : can && !open ? 'hover:bg-hover' : ''}`}
-              onClick={() => !open && begin(c, id, val)} title={can && !open ? 'Click to edit' : editable ? madeNote(c) || undefined : undefined}>
+              onClick={() => !open && begin(c, id, val)} title={can && !open ? 'Click to edit' : editable ? computedNote(c) || undefined : undefined}>
               <div className="font-mono text-small text-ink-2 min-h-6 flex items-center gap-[5px]">{c.pk && <Icon n="key" size={8} className="text-accent-ink" />}<span className="font-medium wrap-anywhere"><bdi>{markOrder(c.name)}</bdi></span><span className="text-ink-3 text-caption flex-1 min-w-0 ml-[3px] truncate">{c.type}</span>
                 {can && <button className="btn-ghost btn-icon" aria-label={`Open ${c.name} in the editor`} title="Open in the editor" onClick={(e) => { e.stopPropagation(); setEditing(null); onOpen(id) }}><Icon n="pencil" /></button>}</div>
               {open ? (

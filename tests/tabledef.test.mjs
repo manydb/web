@@ -111,3 +111,15 @@ test('a draft is carried over to the table as it is now: what fits stays, what h
   // no change of its own: the table as it is now
   assert.deepEqual(carryOver(was, was, now).d, now)
 })
+
+test('an index or a foreign key on a column that is gone is not carried over, and is named', () => {
+  const was = draftOf('t', [col('id'), col('a'), col('b')], [{ Name: 'i', Columns: ['a'] }], []), now = draftOf('t', [col('id'), col('a')], [{ Name: 'i', Columns: ['a'] }], [])
+  const d = structuredClone(was)
+  d.idx[0].cols = 'a, b'
+  d.idx.push({ orig: '', name: 'x', cols: 'b DESC', unique: false, algorithm: '', condition: '' }, { orig: '', name: 'y', cols: 'a', unique: false, algorithm: '', condition: '' })
+  d.fks.push({ orig: '', name: '', cols: 'b', refSchema: '', refTable: 'p', refCols: 'id', onUpdate: 'NO ACTION', onDelete: 'NO ACTION' })
+  const r = carryOver(d, was, now)
+  assert.deepEqual(r.left, ['index i', 'index x', 'foreign key on b']); assert.deepEqual(r.both, [])
+  assert.deepEqual(r.d.idx.map((x) => [x.name, x.cols]), [['i', 'a'], ['y', 'a']]); assert.deepEqual(r.d.fks, [])
+  assert.doesNotThrow(() => newDef('', r.d, now))
+})

@@ -78,3 +78,9 @@ test('a copied column says how many values it has, and that there are more', () 
   assert.equal(copiedColumn(1, 'id', ''), 'Copied 1 value of id')
   assert.equal(copiedColumn(300, 'id', 'the query returns more'), 'Copied only the loaded 300 values of id: the query returns more')
 })
+
+test('engine#980: INSERT Statement leaves out the columns that the server computes', () => { // TestGridCopyFormats in the engine does the same
+  const cols = [{ name: 'id' }, { name: 'vf', computed: true }], rows = [['1', 'x']]
+  assert.equal(formatRows('INSERT Statement', cols, rows, {}, 'mssql', 't'), "INSERT INTO [t] ([id]) VALUES ('1');")
+  assert.equal(formatRows('INSERT Statement', cols.slice(1), [['x']], {}, 'mssql', 't'), "INSERT INTO [t] ([vf]) VALUES ('x');")
+})
