@@ -25,7 +25,7 @@ import { CopyAsDialog } from '../query/CopyAsDialog'
 import { ExportDialog } from '../tools/ExportDialog'
 import { ImportDialog } from '../tools/ImportDialog'
 import { PageDialog } from './PageDialog'
-import { pageBefore } from '../../utils/paging'
+import { pageBefore, type Place } from '../../utils/paging'
 import { SetValueDialog } from './SetValueDialog'
 import { DROP_ROW_EDITS, addUnder, besideCell, discardQuestion, droppedEdits, dupVals, elements, emptyPend, goneColumns, inPlace, insertsBody, leftOver, lostSources, computedNote, newerValues, moveSources, pendCount, rowAbove, rowsAway, rowsText, sameElement, savedPart, selectedRows, storedRow, takeStep, toggleMarks, wholeRows, withNew, withoutColumns, type Insert, type Pend, type Step } from '../../utils/pending'
 import { SortDialog } from './SortDialog'
@@ -78,7 +78,8 @@ export function DataTab({ sid, info: session, meta, obj, notify, active, initFil
   const [sort, setSort] = useState<Sort[]>(carried?.sort ?? [])
   const [hidden, setHidden] = useState<string[]>([])
   const [showBar, setShowBar] = useState(false)
-  const [offset, setOffset] = useState(carried?.offset ?? 0)
+  const [{ offset, beside }, setPlace] = useState<Place>({ offset: carried?.offset ?? 0, beside: carried?.beside })
+  const setOffset = (offset: number) => setPlace({ offset }) // a page that is asked for by its number, not from the one beside it
   const [limit, setLimit] = useState(carried?.limit ?? info.rowLimit)
   const page = info.rowLimit > 0 ? Math.min(limit, info.rowLimit) : limit // the server never returns more than [general] row_limit rows at once
   const [nonce, setNonce] = useState(0), [structNote, setStructNote] = useState('')
@@ -184,25 +185,25 @@ export function DataTab({ sid, info: session, meta, obj, notify, active, initFil
   const nActive = filters.Filters.filter((f) => f.Enabled).length
 
   const own = useId()
-  const readWith = useRef<{ sort: Sort[]; filters: FilterSet; limit: number; offset: number } | null>(null) // what the rows on screen were read with
+  const readWith = useRef<{ sort: Sort[]; filters: FilterSet; limit: number; offset: number; beside?: string } | null>(null) // what the rows on screen were read with
   // A load that is cancelled leaves the rows of before, with the filters, order and page they were read with, as in the terminal. They are
   // put under the key of that state (initialData), so nothing is read for it; halted is what was asked for, for Load again.
-  type Asked = { filters: FilterSet; sort: Sort[]; hidden: string[]; offset: number; limit: number }
+  type Asked = Place & { filters: FilterSet; sort: Sort[]; hidden: string[]; limit: number }
   const lastRead = useRef<{ data: ResultData; as: Asked } | null>(null), [halted, setHalted] = useState<Asked | null>(null)
-  const [back, setBack] = useState<{ n: number; key?: string; data?: ResultData }>({ n: 0 }), stateKey = (as: Asked) => JSON.stringify([as, nonce])
-  const kept = back.data && back.key === stateKey({ filters, sort, hidden, offset, limit }) ? back.data : undefined
-  type Page = ResultData & { refused?: { sort: Sort[]; offset: number; why: string } }
+  const [back, setBack] = useState<{ n: number; key?: string; data?: ResultData }>({ n: 0 }), stateKey = (as: Asked) => JSON.stringify([as.filters, as.sort, as.hidden, as.offset, as.beside, as.limit, nonce])
+  const kept = back.data && back.key === stateKey({ filters, sort, hidden, offset, beside, limit }) ? back.data : undefined
+  type Page = ResultData & { refused?: Place & { sort: Sort[]; why: string } }
   const loadQ = useQuery<Page>({
-    queryKey: ['rows', sid, obj, filters, sort, hidden, offset, limit, nonce, back.n, own], // own: a page belongs to one tab, which gives it back to the server
+    queryKey: ['rows', sid, obj, filters, sort, hidden, offset, beside, limit, nonce, back.n, own], // own: a page belongs to one tab, which gives it back to the server
     // A sort that the server refuses must not take the rows away, nor lock a table that has it saved: the page is read once more in the
     // order it had, and the sort is dropped when that works (below). When it fails too, it was not the sort: the first error counts.
     queryFn: async ({ signal }): Promise<Page> => {
-      const read = (s: Sort[], at: number) => api<ResultData>('POST', `${base}/rows`, { ref: obj, filters, sort: s, columns: hidden.length ? visible : [], limit, offset: at, leaveLargeDocs: true, cutCells: true }, signal)
-      try { return await read(sort, offset) } catch (e) {
+      const read = (s: Sort[], p: Place) => api<ResultData>('POST', `${base}/rows`, { ref: obj, filters, sort: s, columns: hidden.length ? visible : [], limit, offset: p.offset, at: p.beside, leaveLargeDocs: true, cutCells: true }, signal)
+      try { return await read(sort, { offset, beside }) } catch (e) {
         if (!(e instanceof ApiError) || e.status !== 400 || liveSort(sort, cols.data ?? [])) throw e
-        const back = sortBack({ sort, filters, limit, offset }, readWith.current)
+        const back = sortBack({ sort, filters, limit, offset, beside }, readWith.current)
         if (!back) throw e
-        const r = await read(back.sort, back.offset).catch(() => { throw e })
+        const r = await read(back.sort, back).catch(() => { throw e })
         return { ...r, refused: { ...back, why: e.message } }
       }
     },
@@ -214,17 +215,17 @@ export function DataTab({ sid, info: session, meta, obj, notify, active, initFil
   useEffect(() => {
     if (!stopped) return
     const { data, as } = lastRead.current!
-    setHalted({ filters, sort, hidden, offset, limit })
-    setBack((b) => ({ n: b.n + 1, key: stateKey(as), data })); setFilters(as.filters); setSort(as.sort); setHidden(as.hidden); setOffset(as.offset); setLimit(as.limit)
+    setHalted({ filters, sort, hidden, offset, beside, limit })
+    setBack((b) => ({ n: b.n + 1, key: stateKey(as), data })); setFilters(as.filters); setSort(as.sort); setHidden(as.hidden); setPlace({ offset: as.offset, beside: as.beside }); setLimit(as.limit)
   }, [stopped]) // eslint-disable-line react-hooks/exhaustive-deps
   const loadHalted = async () => {
     if (!halted || !(await guard())) return
-    dropPending(); setHalted(null); setFilters(halted.filters); setSort(halted.sort); setHidden(halted.hidden); setOffset(halted.offset); setLimit(halted.limit); setNonce((n) => n + 1)
+    dropPending(); setHalted(null); setFilters(halted.filters); setSort(halted.sort); setHidden(halted.hidden); setPlace({ offset: halted.offset, beside: halted.beside }); setLimit(halted.limit); setNonce((n) => n + 1)
   }
   // the documents of a page of large values are read when a view shows them: they are all of the cells once more
   const docsQ = useQuery({
-    queryKey: ['docs', sid, obj, filters, sort, hidden, offset, limit, nonce, own],
-    queryFn: ({ signal }) => api<ResultData>('POST', `${base}/rows`, { ref: obj, filters, sort, columns: hidden.length ? visible : [], limit, offset, onlyDocs: true }, signal),
+    queryKey: ['docs', sid, obj, filters, sort, hidden, offset, beside, limit, nonce, own],
+    queryFn: ({ signal }) => api<ResultData>('POST', `${base}/rows`, { ref: obj, filters, sort, columns: hidden.length ? visible : [], limit, offset, at: beside, onlyDocs: true }, signal),
     enabled: (view === 'json' || view === 'tree') && !!rowsQ.data?.docsLeft && !rowsQ.isPlaceholderData, gcTime: 0,
   })
   const docs = (rowsQ.data?.docsLeft ? docsQ.data?.docs : rowsQ.data?.docs) ?? NO_DOCS
@@ -233,11 +234,18 @@ export function DataTab({ sid, info: session, meta, obj, notify, active, initFil
     if (!rowsQ.data || rowsQ.isPlaceholderData) return
     if (rowsQ.data !== back.data) { setHalted(null); if (back.data) setBack({ n: back.n }) } // read since the cancel
     const no = rowsQ.data.refused
-    if (!no) lastRead.current = { data: rowsQ.data, as: { filters, sort, hidden, offset, limit } }
-    if (!no) { readWith.current = { sort, filters, limit, offset }; return }
+    if (!no) lastRead.current = { data: rowsQ.data, as: { filters, sort, hidden, offset, beside, limit } }
+    if (!no) {
+      readWith.current = { sort, filters, limit, offset, beside }
+      if (beside && rowsQ.data.walked?.offset === 0) { // the first page: from now on it is where the table begins, whatever is added before these rows. Nothing is read for that
+        const data = rowsQ.data, as = { filters, sort, hidden, offset: 0, beside: undefined, limit }
+        setBack((b) => ({ n: b.n + 1, key: stateKey(as), data })); setPlace({ offset: 0 })
+      }
+      return
+    }
     notify(`Not sorted by ${sort.map((s) => s.Column).join(', ')}: ${no.why}`)
     if (sortChosen.current || saved.data?.sort?.length) setSortChosen(no.sort); else setSort(no.sort) // the default sort is nobody's choice: nothing to save
-    setOffset(no.offset)
+    setPlace({ offset: no.offset, beside: no.beside })
   }, [rowsQ.data, rowsQ.isPlaceholderData]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { // only after a failed load: a document store may sort by a field that the sampled columns miss
     const live = rowsQ.isError && cols.data ? liveSort(sort, cols.data) : null
@@ -271,7 +279,7 @@ export function DataTab({ sid, info: session, meta, obj, notify, active, initFil
   const stale = rowsQ.isPlaceholderData // the previous page stays on screen while reloading, but its server snapshot may be gone
   const pending = Object.keys(edits).length + deletes.size + inserts.length
   useEffect(() => { onDirty?.(pending > 0 || structDirty, structDirty ? 1 : 0) }, [pending, structDirty]) // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { onHold?.(() => (pending ? { pend: now, filters, sort, offset, limit, was: elements(info.caps.Dialect, seen.current) ?? carried?.was } : null)) })
+  useEffect(() => { onHold?.(() => (pending ? { pend: now, filters, sort, offset, beside, limit, was: elements(info.caps.Dialect, seen.current) ?? carried?.was } : null)) })
   useEffect(() => () => onDirty?.(false), []) // eslint-disable-line react-hooks/exhaustive-deps
   const clearPending = (left: Pend = emptyPend()) => { hist.current = []; undone.current = []; setPend(left) }
   const dropPending = () => { clearPending(); setSelected(null) }
@@ -488,7 +496,7 @@ export function DataTab({ sid, info: session, meta, obj, notify, active, initFil
     const invisible = cols.data?.some((c) => c.Invisible) // SELECT * leaves them out: they are read by name
     if ((hidden.length || invisible || res.docsLeft) && loaded.length) {
       try {
-        const full = await api<ResultData>('POST', `${base}/rows`, { ref: obj, filters, sort, columns: invisible ? cols.data!.map((c) => c.Name) : [], limit, offset })
+        const full = await api<ResultData>('POST', `${base}/rows`, { ref: obj, filters, sort, columns: invisible ? cols.data!.map((c) => c.Name) : [], limit, offset, at: beside })
         if (full.resultId) beacon(`/sessions/${sid}/results/${full.resultId}`)
         const at = wholeRows(res.columns, loaded.map(cellsOf), full), rest = full.columns.map((c) => ({ ...c, auto: c.auto || res.columns.some((s) => s.name === c.name) })) // auto: not taken from here
         if (at.includes(-1)) return notify('Not duplicated: a row is not the same on the server any more. Reload the table')
@@ -581,12 +589,15 @@ export function DataTab({ sid, info: session, meta, obj, notify, active, initFil
   }
 
   const total = countQ.data
-  const from = res && res.cells.length ? offset + 1 : 0
-  const to = offset + (res?.cells.length ?? 0)
+  const walked = stale ? undefined : res?.walked, first = walked?.offset ?? offset
+  const from = res && res.cells.length ? first + 1 : 0
+  const to = first + (res?.cells.length ?? 0)
   // the last page went away (its rows were deleted here or elsewhere): show the one before instead of "This table has no rows yet"
   useEffect(() => { if (res && !stale && !res.cells.length && offset > 0 && !inserts.length) setOffset(pageBefore(offset, page, total)) }, [res, stale]) // eslint-disable-line react-hooks/exhaustive-deps
   // a full page has a next one, unless the exact count says it ended here (the TUI's hasNextPage)
-  const hasNext = !!res && res.cells.length >= page && !(total?.exact && to >= total.n)
+  const hasNext = walked ? walked.more : !!res && res.cells.length >= page && !(total?.exact && to >= total.n)
+  const nextPage = () => { change(setPlace)({ offset: first + page, beside: stale ? undefined : res?.next }) }
+  const prevPage = () => { change(setPlace)({ offset: Math.max(0, first - page), beside: stale ? undefined : res?.prev }) }
   const ops = meta.operators[info.caps.Dialect] ?? meta.operators.postgres
 
   // prefix-key actions, answered only while this tab is the visible one
@@ -627,7 +638,7 @@ export function DataTab({ sid, info: session, meta, obj, notify, active, initFil
     if (ci < 0) return
     const get = await wholeValue(rows, [ci]); if (!get) return
     const loaded = rows.filter((r) => r.state !== 'new'), n = loaded.length
-    copyText(columnText(n, ci, (r, c) => get(loaded[r], c))).then(() => notify(copiedColumn(n, res.columns[ci].name, offset > 0 || hasNext ? 'the table has more rows' : '')), (e) => notify(String(e)))
+    copyText(columnText(n, ci, (r, c) => get(loaded[r], c))).then(() => notify(copiedColumn(n, res.columns[ci].name, first > 0 || hasNext ? 'the table has more rows' : '')), (e) => notify(String(e)))
   }
   // column header menu: the entries come from meta.menus.header; col is the header it was opened on
   const filterColumn = (col: string) => {
@@ -757,8 +768,8 @@ export function DataTab({ sid, info: session, meta, obj, notify, active, initFil
     show_all_columns: () => change<string[]>(setHidden)([]),
     show_ddl: () => setView('ddl'), show_index: () => { setView('structure'); setSection('indexes') }, triggers: () => { setView('structure'); setSection('triggers') },
     show_tree: () => setView('tree'),
-    next_page: () => { if (hasNext) change<number>(setOffset)(offset + page) },
-    prev_page: () => { if (offset > 0) change<number>(setOffset)(Math.max(0, offset - page)) },
+    next_page: () => { if (hasNext) nextPage() },
+    prev_page: () => { if (first > 0) prevPage() },
     find: () => { if (view === 'data') openFind() }, find_next: () => stepFind(1), find_prev: () => stepFind(-1),
     first_row: () => rows[0] && goTo(rows[0].key), last_row: () => rows.length && goTo(rows[rows.length - 1].key),
     count_exact: () => setExact(true), show_data: () => setView('data'), show_structure: () => setView('structure'),
@@ -897,11 +908,11 @@ export function DataTab({ sid, info: session, meta, obj, notify, active, initFil
               </div>
             )}
             <div className="@container flex-none"><div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-h-8 px-2.5 py-[3px] border-t border-rule text-small text-ink-2">
-              <button className="btn-ghost btn-icon" disabled={offset === 0} onClick={() => change<number>(setOffset)(Math.max(0, offset - page))} aria-label="Previous page" title="Previous page"><Icon n="left" /></button>
+              <button className="btn-ghost btn-icon" disabled={first === 0} onClick={prevPage} aria-label="Previous page" title="Previous page"><Icon n="left" /></button>
               <span className="font-mono">{res && !res.cells.length ? <span className="text-ink font-semibold">No rows</span> : <span className="text-ink font-semibold">{from.toLocaleString()}–{to.toLocaleString()}</span>}{total && !(res && !res.cells.length) ? <> of <span className="text-ink font-semibold" title={total.exact ? 'Exact count' : 'Estimated from the table statistics'}>{total.exact ? '' : '≈'}{total.n.toLocaleString()}</span></> : ''}</span>
-              <button className="btn-ghost btn-icon" disabled={!hasNext} onClick={() => change<number>(setOffset)(offset + page)} aria-label="Next page" title="Next page"><Icon n="right" /></button>
+              <button className="btn-ghost btn-icon" disabled={!hasNext} onClick={nextPage} aria-label="Next page" title="Next page"><Icon n="right" /></button>
               {(total ? !total.exact : countQ.isError && !exact) && <button className="btn-ghost" onClick={() => setExact(true)} title="Run a COUNT(*) instead of the estimate">Count exactly</button>}
-              {total && page > 0 && total.n > page && <span>Page {Math.floor(offset / page) + 1}{total.exact ? ` of ${Math.max(1, Math.ceil(total.n / page)).toLocaleString()}` : ''}</span>}
+              {total && page > 0 && total.n > page && <span>Page {Math.floor(first / page) + 1}{total.exact ? ` of ${Math.max(1, Math.ceil(total.n / page)).toLocaleString()}` : ''}</span>}
               {limit > page && <span className="text-ink-3" title="Set by [general] row_limit in the config">capped at {page.toLocaleString()} per page by row_limit</span>}
               <span className="flex-1 min-w-0" />
               {res?.editable && !stale && !!res.cells.length && <span className="mr-3 hidden @min-[640px]:inline" title="Double-click a cell, or select it and press Enter, to change its value. Changes are staged until you send them.">Double-click a cell to edit it</span>}
@@ -945,7 +956,7 @@ export function DataTab({ sid, info: session, meta, obj, notify, active, initFil
       <Boundary name="This dialog" note={KEPT} dialog onClose={() => { setColForm(null); setPlan(null); setDlg(''); setToSet(null); setHmenu(null); setCmenu(null) }}>
       {colForm && <ColumnDialog sid={sid} obj={obj} col={colForm} onPlan={toolPlan} onClose={() => setColForm(null)} />}
       {plan && <PlanDialog sid={sid} plan={plan} staged={planOwn} onClose={() => setPlan(null)} before={planOwn ? undefined : guard} onApplied={() => applied(planOwn)} onFailed={(e) => failed(e, planOwn)} />}
-      {dlg === 'export' && <ExportDialog sid={sid} dialect={info.caps.Dialect} notify={notify} onClose={() => setDlg('')} source={{ mode: 'table', ref: obj, filters: expFilters ?? filters, sort, columns: hidden.length ? visible : [], limit: expFilters ? 0 : limit, offset: expFilters ? 0 : offset }} />}
+      {dlg === 'export' && <ExportDialog sid={sid} dialect={info.caps.Dialect} notify={notify} onClose={() => setDlg('')} source={{ mode: 'table', ref: obj, filters: expFilters ?? filters, sort, columns: hidden.length ? visible : [], limit: expFilters ? 0 : limit, offset: expFilters ? 0 : offset, at: expFilters ? undefined : beside }} />}
       {dlg === 'import' && <ImportDialog sid={sid} table={obj} notify={notify} onClose={() => setDlg('')} before={guard} onDone={(agreed) => { if (agreed) dropPending(); setNonce((n) => n + 1) }} />}
       {hmenu && <ItemMenu x={hmenu.x} y={hmenu.y} label={`Column ${hmenu.col}`} onClose={() => setHmenu(null)} items={menuItems(listOf(meta.menus, 'header'), {}).filter((it) => it.action !== 'show_all_columns' || hidden.length > 0)} onPick={(it) => colAct(it.action, hmenu.col)} />}
       {cmenu && <ItemMenu x={cmenu.x} y={cmenu.y} label="Cell menu" onClose={() => setCmenu(null)} items={menuItems(listOf(meta.menus, 'grid'), { editable: !!res?.editable && !stale, caps: info.caps })} onPick={(it) => { const f = keyActions[it.action]; if (f) f(); else notify(`${it.label}: not available here`) }} />}
@@ -955,7 +966,7 @@ export function DataTab({ sid, info: session, meta, obj, notify, active, initFil
         onPick={(v, c) => pickNow.current(v, c)} />}
       {dlg === 'bulk' && res && <BulkUpdateDialog sid={sid} obj={obj} filters={filters} columns={colNames} first={res.columns.find((c) => !c.pk)?.name} onPlan={toolPlan} onClose={() => setDlg('')} />}
       {dlg === 'sort' && <SortDialog columns={colNames} sort={sort} onClose={() => setDlg('')} onApply={(v) => { setDlg(''); change<Sort[]>(setSortChosen)(v) }} />}
-      {dlg === 'page' && <PageDialog limit={limit} offset={offset} onClose={() => setDlg('')} onApply={async (l, o) => { setDlg(''); if (await guard()) { dropPending(); setLimit(l); setOffset(o) } }} />}
+      {dlg === 'page' && <PageDialog limit={limit} offset={first} onClose={() => setDlg('')} onApply={async (l, o) => { setDlg(''); if (await guard()) { dropPending(); setLimit(l); setOffset(o) } }} />}
       {dlg === 'copyas' && <CopyAsDialog onClose={() => setDlg('')} onPick={(f) => { setDlg(''); copyRows(f) }} />}
       {dlg === 'cellsas' && <CopyAsDialog onClose={() => setDlg('')} onPick={(f) => { setDlg(''); copyCellsAs(f) }} />}
       </Boundary>

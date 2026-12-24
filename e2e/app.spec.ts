@@ -757,6 +757,44 @@ test.describe('editing', () => {
     await runSQL(page, 'drop table five') // the schema diff specs list the tables of this file
   })
 
+  test('a page keeps its rows when rows are added and deleted before it', async ({ page }) => {
+    await connect(page, 'shop')
+    await runSQL(page, 'create table if not exists walk (id integer primary key); insert or ignore into walk values (10), (20), (30), (40), (50), (60), (70)')
+    await page.getByRole('button', { name: 'Refresh the list' }).click()
+    await item(page, 'walk').click()
+    await page.getByLabel('Rows per page').fill('2')
+    await page.getByLabel('Rows per page').press('Enter')
+    const cell = (v: string) => page.getByRole('grid', { name: 'Table data' }).getByRole('gridcell', { name: v, exact: true })
+    const next = page.getByRole('button', { name: 'Next page' }), prev = page.getByRole('button', { name: 'Previous page' })
+    await expect(page.getByText('1–2 of 7')).toBeVisible()
+    await next.click()
+    await expect(cell('40')).toBeVisible()
+    // elsewhere three rows come before the page and one of it goes
+    const other = await page.context().newPage() // it opens the workspace again by itself
+    await other.goto('/')
+    await expect(item(other, 'customers')).toBeVisible()
+    await runSQL(other, 'insert into walk values (1), (2), (3); delete from walk where id = 30')
+    await other.close()
+    await page.getByRole('button', { name: 'Reload', exact: true }).click()
+    await expect(cell('50')).toBeVisible() // still the rows after 20
+    await expect(cell('40')).toBeVisible()
+    await expect(page.getByText('3–4 of 9')).toBeVisible()
+    await next.click()
+    await expect(cell('70')).toBeVisible()
+    await expect(next).toBeDisabled() // by the count there would be three more
+    await prev.click()
+    await expect(cell('40')).toBeVisible()
+    await prev.click()
+    await expect(cell('20')).toBeVisible() // 10 and 20: three rows are still before them
+    await expect(prev).toBeEnabled()
+    await prev.click()
+    await prev.click()
+    await expect(cell('1')).toBeVisible()
+    await expect(prev).toBeDisabled()
+    await expect(page.getByText('1–2 of 9')).toBeVisible()
+    await runSQL(page, 'drop table walk') // the schema diff specs list the tables of this file
+  })
+
   test('discarding staged changes restores the grid', async ({ page }) => {
     await connect(page, 'locked')
     await item(page, 'customers').click()

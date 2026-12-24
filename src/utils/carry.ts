@@ -3,7 +3,7 @@ import type { FilterSet, Sort } from './api'
 import type { Elements, Pend } from './pending'
 
 // Carried is what a table tab needs to show the same page again, the changes being keyed by the primary keys on it. was: see elements.
-export type Carried = { pend: Pend; filters: FilterSet; sort: Sort[]; offset: number; limit: number; was?: Elements }
+export type Carried = { pend: Pend; filters: FilterSet; sort: Sort[]; offset: number; beside?: string; limit: number; was?: Elements }
 
 const held = new Map<string, Carried>()
 let n = 0
