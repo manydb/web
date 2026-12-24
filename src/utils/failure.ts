@@ -22,10 +22,12 @@ export const readAgain = (e: unknown) => !!(e as { body?: { evicted?: boolean } 
 export const READ_AGAIN = 'The server no longer had these rows, so they are read again. Your changes stay: look at them and send them again.'
 export const mayHaveSaved = (e: unknown) => unanswered(e as SaveError) || !!(e as SaveError).body?.partial
 export const savedOf = (e: unknown): number[] => (e as SaveError).body?.saved ?? []
-export function saveFailed(e: unknown, sent: { display: string }[] = []): string {
+// tool: the plan of a tool (a data diff), whose changes are staged nowhere: there is no rest that waits to be sent.
+export function saveFailed(e: unknown, sent: { display: string }[] = [], tool = false): string {
   const { body, message } = e as SaveError
   const text = reasonFirst(message ?? String(e), sent)
   const done = savedOf(e).length, all = body?.changes ?? 0
+  if (tool && mayHaveSaved(e)) return (done && !body?.unknown ? `${done} of ${all} changes saved, ${all - done} not saved.` : unanswered(e as SaveError) ? 'It is not known whether the changes were saved: no answer came.' : 'A part of the changes may have been saved.') + ' This preview cannot be sent again: close it and look at the data first.\n' + text
   if (done && !body?.unknown) return `${done} of ${all} changes saved. ${all - done === 1 ? 'The other one is' : 'The others are'} still to be sent.\n` + text
   if (unanswered(e as SaveError)) return 'It is not known whether the changes were saved: no answer came. They are still here. Compare them with the data before you send them again.\n' + text
   if (body?.partial === undefined) return text // never reached the database (a refused plan, a wrong safe mode password)
