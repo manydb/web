@@ -12,7 +12,7 @@ import { selectAll, toggleBlockComment, toggleComment } from '@codemirror/comman
 import { api, ApiError, beacon, download, encPath, findObjects, postQuery, qs, saveBlob, stream, troubled, type Column, type DbObject, type ExecItem, type Gate, type Meta, type Plan, type ResultData, type SavedRef, type SessionInfo, type Sort, type Val } from '../../utils/api'
 import { BUILDER_KEYS, contextOf } from '../../utils/keys'
 import { useFocusHome } from '../shell/Layer'
-import { copyText, formatRows, plainText, type CopyFormat } from '../../utils/copy'
+import { copiedColumn, copyText, formatRows, plainText, type CopyFormat } from '../../utils/copy'
 import { ChartView } from '../parts'
 import { useVim } from './useVim'
 import { CopyAsDialog } from './CopyAsDialog'
@@ -564,7 +564,7 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, notify, sho
     if (!sortedRows.length) return notify('Nothing to copy')
     const ci = name ? ids.indexOf(name) : Math.min(colRef.current, cur.columns.length - 1)
     if (ci < 0) return
-    copyText(columnText(sortedRows.length, ci, (r, c) => cellVal(sortedRows[r], c))).then(() => notify(`Copied the values of ${ids[ci]}`), (e) => notify(String(e)))
+    copyText(columnText(sortedRows.length, ci, (r, c) => cellVal(sortedRows[r], c))).then(() => notify(copiedColumn(sortedRows.length, ids[ci], cur.truncated ? 'the query returns more' : '')), (e) => notify(String(e)))
   }
   const colAct = (action: string, col: string) => {
     switch (action) {
@@ -608,10 +608,10 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, notify, sho
 
   const exportAll = async () => {
     const list = results.flatMap((r, i) => (r.hasRows && !r.error ? [[r, i] as const] : []))
+    let cut = 0
     for (const [r, i] of list) {
-      try { const f = await download(`/sessions/${sid}/export`, { mode: 'query', format: 'csv', gzip: false, columns: [], text: r.stmt, limit, resultId: r.resultId, loaded: r.cells.length }); saveBlob(f.blob, `result-${i + 1}.csv`) } catch (e) { return notify(e instanceof Error ? e.message : String(e)) }
+      try { const f = await download(`/sessions/${sid}/export`, { mode: 'query', format: 'csv', gzip: false, columns: [], text: r.stmt, limit, resultId: r.resultId, loaded: r.cells.length }); saveBlob(f.blob, `result-${i + 1}${f.cut ? `-first-${f.cut}-rows` : ''}.csv`); if (f.cut) cut++ } catch (e) { return notify(e instanceof Error ? e.message : String(e)) }
     }
-    const cut = list.filter(([r]) => r.truncated).length
     notify(`Exported ${list.length} result tab${list.length === 1 ? '' : 's'}${cut ? `. Only the loaded rows: ${cut} of ${list.length} queries return more` : ''}`)
   }
   // Save query asks for a name each time; :w writes to the name this tab already has (asking the first time); [editor] auto_save_queries keeps writing it on every change
