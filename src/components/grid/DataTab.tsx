@@ -60,7 +60,8 @@ type View = 'data' | 'structure' | 'json' | 'tree' | 'ddl'
 
 const KEPT = 'Your unsent changes to the rows are kept.' // they are state of the tab, outside every part that can fail
 
-export function DataTab({ sid, info, meta, obj, notify, active, initFilters, initView, carry, onHold, onFollow, onDirty, onFilters, onSql, onRenamed }: { carry?: string; onHold?: (get: () => Carried | null) => void; onSql?: (sql: string) => void; onRenamed?: (name: string) => void; sid: string; info: SessionInfo; meta: Meta; obj: ObjRef; notify: (m: string) => void; active?: boolean; initFilters?: FilterSet; initView?: View; onFollow?: (ref: ObjRef, f: FilterSet) => void; onDirty?: (dirty: boolean, lost?: number) => void; onFilters?: (f: FilterSet) => void }) {
+// initFilters: what the tab starts with, in place of the filters remembered for the table. again: they are the ones it was left with, so the filter bar is as it was left too
+export function DataTab({ sid, info, meta, obj, notify, active, initFilters, again, initView, carry, onHold, onFollow, onDirty, onFilters, onSql, onRenamed }: { carry?: string; onHold?: (get: () => Carried | null) => void; onSql?: (sql: string) => void; onRenamed?: (name: string) => void; sid: string; info: SessionInfo; meta: Meta; obj: ObjRef; notify: (m: string) => void; active?: boolean; initFilters?: FilterSet; again?: boolean; initView?: View; onFollow?: (ref: ObjRef, f: FilterSet) => void; onDirty?: (dirty: boolean, lost?: number) => void; onFilters?: (f: FilterSet) => void }) {
   const base = `/sessions/${sid}`
   const refQ = qs({ schema: obj.Schema, name: obj.Name, kind: obj.Kind })
   const stateQ = qs({ session: sid, conn: info.name, db: info.database, table: recentKey(obj) })
@@ -121,7 +122,7 @@ export function DataTab({ sid, info, meta, obj, notify, active, initFilters, ini
   const [structDirty, setStructDirty] = useState(false)
   // leaving the structure view drops the editor's draft, so unsent structure changes are asked about first
   const setView = async (v: View) => { if (v !== view && view === 'structure' && structDirty && !(await confirm('Discard the unsent structure changes?', undefined, 'Discard'))) return; setViewNow(v) }
-  useEffect(() => { onFilters?.(filters) }, [filters]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (ready) onFilters?.(filters) }, [ready, filters]) // eslint-disable-line react-hooks/exhaustive-deps -- not the empty ones from before the saved state is read
   const keyTold = useRef(false), noPkTold = useRef(false)
   // undo and redo step through the states of the pending changes; now is the state on screen, one object per state
   const hist = useRef<Step[]>([]), undone = useRef<Step[]>([])
@@ -149,9 +150,9 @@ export function DataTab({ sid, info, meta, obj, notify, active, initFilters, ini
       setSort(carried ? carried.sort : s.sort?.length ? s.sort : dsort !== 'none' && !s.sort_none ? pk : []); setHidden(s.hidden ?? []); setWidths(s.widths ?? {})
       // [table] filter_state: remember (what the table had), show or hide the filter bar on open; a search hit always shows it
       const fs = String(cfg(meta, 'table', 'filterState', 'remember'))
-      setShowBar(!!initFilters || (fs === 'show' ? true : fs === 'hide' ? false : !!s.show_filters)); setReady(true)
+      setShowBar((!!initFilters && !again) || (fs === 'show' ? true : fs === 'hide' ? false : !!s.show_filters)); setReady(true)
     }
-    if (saved.isError && !ready) setReady(true)
+    if (saved.isError && !ready) { if (initFilters && !carried) setFilters(initFilters); setReady(true) }
   }, [saved.isSuccess, saved.isError, saved.data, ready, cols.isSuccess, cols.isError])
   // widths are sent only after a drag: absent, the saved ones (the TUI's too) are kept
   const saveState = useRef(() => {}); saveState.current = () => { api('PUT', '/state/table' + stateQ, tableStateBody({ hidden, filters, showBar, sort, sortChosen: sortChosen.current, widths, widthsChosen: resized.current })).catch(() => {}) }
