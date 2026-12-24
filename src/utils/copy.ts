@@ -14,14 +14,15 @@ export const clipCell = (v: string | null) => (v === null ? 'NULL' : FORMULA.tes
 export const unclipCell = (s: string) => (s[0] === "'" && FORMULA.test(s) ? s.slice(1) : s)
 
 // A row as the CSV export writes it: NULL is null_as, a number of a column with decimals gets the decimal separator (export.CSVDecimal). types is
-// missing for the line of names. The same rule as export.CSVField: quote_mode "always" quotes every non-empty field, otherwise only fields that need it
+// missing for the line of names. The same rule as export.CSVField: quote_mode "always" quotes every non-empty field, otherwise only fields that need it,
+// here also one with a tab, or the text would read as tab separated
 const DECIMALS = /numeric|decimal|number|money|float|double|real/i
 const csvLine = (cells: (string | null)[], c: Meta['config']['csv'], types?: string[]) => {
   const q = c.Quote || '"', d = c.Delimiter || ','
   if (cells.length === 1 && !(cells[0] ?? c.NullAs)) return q + q // an empty line is no row when it is read again
   return cells.map((v, i) => {
     const t = v === null ? c.NullAs ?? '' : c.Decimal && DECIMALS.test(types?.[i] ?? '') && isNumber(v) ? v.replace('.', c.Decimal) : clipCell(v)
-    return (c.QuoteMode === 'always' && t !== '') || t.includes(d) || t.includes(q) || /[\r\n]/.test(t) ? q + t.split(q).join(q + q) + q : t
+    return (c.QuoteMode === 'always' && t !== '') || t.includes(d) || t.includes(q) || /[\t\r\n]/.test(t) ? q + t.split(q).join(q + q) + q : t
   }).join(d)
 }
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -32,7 +33,7 @@ const md = (s: string | null) => (s ?? 'NULL').replace(/\|/g, '\\|').replace(/\r
 let last: { text: string; cells: Cells } | null = null
 const norm = (s: string) => s.replace(/\r\n/g, '\n').replace(/\n$/, '') // a clipboard may change the line breaks
 export function keepCopy(text: string, cells: Cells): string { last = { text: norm(text), cells }; return text }
-export const readClip = (text: string): Cells => (last && norm(text) === last.text ? last.cells : parseTabs(text))
+export const readClip = (text: string, rows?: Pick<Meta['config']['csv'], 'Delimiter' | 'Quote'>): Cells => (last && norm(text) === last.text ? last.cells : parseClip(text, rows))
 
 // withoutHeader leaves out a first row that is the names of the grid's first columns: the header line of "CSV with Header" is not a row to insert.
 // The rule of the terminal (PasteRows and isHeader in internal/ui/grid.go); one row alone is always data.
@@ -43,26 +44,82 @@ export const withoutHeader = (rows: Cells, names: string[]): Cells =>
 // and so is the word NULL, which without quotes is a real NULL (clipWord of the terminal, internal/ui/grid.go).
 const tabField = (v: string | null) => { const t = clipCell(v); return /^"|[\t\r\n]/.test(t) || v === 'NULL' ? '"' + t.replace(/"/g, '""') + '"' : t }
 
+// bareBreak: there is a \n without a \r before it.
+const bareBreak = (s: string) => /(^|[^\r])\n/.test(s)
+// a \n at the end says that the \r\n in the one row is data, see parseClip
+const breaksKept = (s: string) => (s.includes('\r\n') && !bareBreak(s) ? s + '\n' : s)
+
 // plainText is rows as tab separated text, which a paste reads back as the same cells. One value alone is copied as it is.
 export function plainText(rows: Cells): string {
   if (rows.length === 1 && rows[0].length === 1) return keepCopy(clipCell(rows[0][0]), rows)
-  return keepCopy(rows.map((r) => r.map(tabField).join('\t')).join('\n'), rows)
+  return keepCopy(breaksKept(rows.map((r) => r.map(tabField).join('\t')).join('\n')), rows)
 }
 
-// parseTabs reads such text back (parseTabs of the terminal, internal/ui/grid.go): split at tabs only, a comma in a name must not split it. A field
-// quoted as a whole is unquoted; a quote inside a field is text. NULL without quotes is null.
-export function parseTabs(text: string): Cells {
-  const recs: Cells = []
-  let rec: (string | null)[] = [], rest = text.replace(/\r\n/g, '\n').replace(/\n+$/, '') // every trailing blank line, or each becomes an empty row
-  if (!rest) return []
-  for (;;) {
-    const q = /^"((?:[^"]|"")*)"(?=[\t\n]|$)/.exec(rest), raw = q ? q[0] : /^[^\t\n]*/.exec(rest)![0]
-    rec.push(raw === 'NULL' ? null : unclipCell(q ? q[1].replace(/""/g, '"') : raw))
-    const sep = rest[raw.length]
-    rest = rest.slice(raw.length + 1)
-    if (sep !== '\t') { recs.push(rec); rec = [] }
-    if (sep === undefined) return recs
+// quotedField is the "…" field that starts at i: its text and where it ends. Null when the quotes do not enclose the whole field.
+function quotedField(s: string, i: number, sep: string, quote: string): { text: string; end: number } | null {
+  if (!s.startsWith(quote, i)) return null
+  const q = quote.length
+  for (let at = i + q; ;) {
+    const n = s.indexOf(quote, at)
+    if (n < 0) return null
+    at = n + q
+    if (s.startsWith(quote, at)) { at += q; continue }
+    return at === s.length || s.startsWith(sep, at) || s[at] === '\n' || s.startsWith('\r\n', at) ? { text: s.slice(i + q, n).split(quote + quote).join(quote), end: at } : null
   }
+}
+
+// tabbed: there is a tab that is not inside a quoted field, of CSV with this delimiter and quote.
+function tabbed(s: string, delim: string, quote: string): boolean {
+  for (let i = 0, start = true; i < s.length;) {
+    const q = start && quotedField(s, i, delim, quote)
+    if (q) { i = q.end; start = false; continue }
+    if (s[i] === '\t') return true
+    const d = s.startsWith(delim, i)
+    start = d || s[i] === '\n'
+    i += d ? delim.length : 1
+  }
+  return false
+}
+
+// split reads fields that stand between separators and rows that stand between line breaks. A field quoted as a whole is unquoted; a quote
+// inside a field is text. In tab separated text NULL without quotes is null.
+function split(s: string, sep: string, quote: string): Cells {
+  const recs: Cells = []
+  let rec: (string | null)[] = []
+  for (let i = 0; ;) {
+    const q = quotedField(s, i, sep, quote)
+    let end = q ? q.end : i
+    if (!q) {
+      while (end < s.length && s[end] !== '\n' && !s.startsWith(sep, end)) end++
+      if (end > i && s[end] === '\n' && s[end - 1] === '\r') end--
+    }
+    const text = q ? q.text : s.slice(i, end)
+    rec.push(!q && text === 'NULL' && sep === '\t' ? null : unclipCell(text))
+    if (end === s.length) return [...recs, rec]
+    if (s.startsWith(sep, end)) { i = end + sep.length; continue }
+    recs.push(rec); rec = []
+    i = end + (s[end] === '\r' ? 2 : 1)
+  }
+}
+
+// parseClip reads clipboard text as cells: ParseClip of the terminal (internal/ui/grid.go) does the same, and tests/clip.json holds the cases
+// that both are tested with. It is tab separated (spreadsheets, Copy rows of both programs), every line a row. rows is given for a paste of
+// rows, with the [csv] settings: text without a tab between two fields is CSV then, when every line has the same number of fields, two at
+// least. Otherwise it is one value per line: a comma in a name must not split it.
+export function parseClip(text: string, rows?: Pick<Meta['config']['csv'], 'Delimiter' | 'Quote'>): Cells {
+  // When every line break is \r\n, the clipboard may have made them so (Windows). With a bare \n among them nobody touched them, and a \r\n
+  // inside a value is data.
+  const s = (bareBreak(text) ? text : text.replace(/\r\n/g, '\n')).replace(/\r?\n$/, '')
+  if (!s) return []
+  const blank = (r: (string | null)[]) => r.length === 1 && r[0] === ''
+  const delim = rows?.Delimiter || ',', quote = rows?.Quote || '"'
+  if (rows && !tabbed(s, delim, quote)) {
+    const recs = split(s, delim, quote).filter((r) => !blank(r))
+    if (recs.length && recs[0].length > 1 && recs.every((r) => r.length === recs[0].length)) return recs
+  }
+  const recs = split(s, '\t', '"')
+  if (recs.some((r) => r.length > 1)) while (blank(recs[recs.length - 1])) recs.pop() // of one column they are empty values, after several columns they are no rows
+  return recs
 }
 
 export function formatRows(fmt: CopyFormat, cols: ResultCol[], rows: Cells, csv: Meta['config']['csv'], dialect: string, table = 'table_name'): string {
@@ -74,8 +131,8 @@ export function formatRows(fmt: CopyFormat, cols: ResultCol[], rows: Cells, csv:
     case 'JSON': return rows.length ? `[\n${rows.map((r) => `  {\n${names.map((n, i) => `    ${JSON.stringify(n)}: ${JSON.stringify(r[i] ?? null)}`).join(',\n')}\n  }`).join(',\n')}\n]` : '[]'
     case 'HTML': return `<table>\n<tr>${names.map((n) => `<th>${esc(n)}</th>`).join('')}</tr>\n${rows.map((r) => `<tr>${r.map((v) => `<td>${v === null ? '' : esc(v)}</td>`).join('')}</tr>`).join('\n')}\n</table>`
     case 'Markdown Table': return [`| ${names.map(md).join(' | ')} |`, `| ${names.map(() => '---').join(' | ')} |`, ...rows.map((r) => `| ${r.map(md).join(' | ')} |`)].join('\n')
-    case 'CSV': return keepCopy(rows.map((r) => csvLine(r, csv, types)).join(nl), rows)
-    case 'CSV with Header': return keepCopy([csvLine(names, csv), ...rows.map((r) => csvLine(r, csv, types))].join(nl), [names, ...rows])
+    case 'CSV': return keepCopy(breaksKept(rows.map((r) => csvLine(r, csv, types)).join(nl)), rows)
+    case 'CSV with Header': return keepCopy(breaksKept([csvLine(names, csv), ...rows.map((r) => csvLine(r, csv, types))].join(nl)), [names, ...rows])
     case 'INSERT Statement': {
       const q = (id: string) => (dialect === 'mssql' ? '[' + id.replace(/]/g, ']]') + ']'
         : dialect === 'bigquery' ? '`' + id.replace(/\\/g, '\\\\').replace(/`/g, '\\`') + '`'
