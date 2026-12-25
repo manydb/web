@@ -9,7 +9,7 @@ import { CopyAsDialog } from '../query/CopyAsDialog'
 import { formatRows, copyText, type CopyFormat } from '../../utils/copy'
 import { filterMenu, whyNot, type MenuItem } from '../../utils/menus'
 import { TabMenu } from '../shell/TabMenu'
-import { useKeepFocus } from '../shell/Layer'
+import { removes, useKeepFocus } from '../shell/Layer'
 import { Triggers } from './Triggers'
 import { Icon } from '../shell/Icon'
 import { CENTER, FACT, FACTS, FRAME, H, NONE, TABLE } from './ledger'
@@ -46,7 +46,7 @@ const msg = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 // Del stands outside the editor: a component made anew on every render is a new button each time, and the press on it (which selects the
 // row, so the editor renders) and the release then hit two different buttons, which is no click.
-const Del = ({ g, onClick, what }: { g?: boolean; onClick: () => void; what: string }) => <button className="btn-ghost block ml-auto font-sans text-small" aria-label={`${g ? 'Keep' : 'Delete'} ${what}`} onClick={onClick}>{g ? 'Keep' : 'Delete'}</button>
+const Del = ({ g, onClick, what }: { g?: boolean; onClick: () => void; what: string }) => <button className="btn-ghost block ml-auto font-sans text-small" aria-label={`${g ? 'Keep' : 'Delete'} ${what}`} onClick={removes(onClick)}>{g ? 'Keep' : 'Delete'}</button>
 
 // StructureEditor is the TUI's structure view on the web: columns, indexes and foreign keys are edited in place as a draft,
 // and the draft is posted as an old / new TableDef to /structure/plan; the plan then goes through the usual preview / safe-mode / apply dialog.

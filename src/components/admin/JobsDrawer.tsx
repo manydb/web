@@ -9,6 +9,7 @@ import { desktopNotify } from '../../utils/theme'
 import { whyNot } from '../../utils/menus'
 import { Dialog } from '../shell/Dialogs'
 import { Icon } from '../shell/Icon'
+import { removes } from '../shell/Layer'
 import { Splitter } from '../shell/Splitter'
 import { ACTIONS, msg } from '../shell/ui'
 
@@ -66,7 +67,7 @@ export function JobsDrawer({ sid, jobs, items, notify, onClose, refetch }: { sid
             {!!j.lines?.length && <pre className="m-0 mt-1.5 max-h-[5.5em] overflow-auto overscroll-contain text-caption text-ink-2 whitespace-pre-wrap">{j.lines.slice(-4).join('\n')}</pre>}
             <div className="flex gap-1 mt-1.5 -ml-1.5">{menu.filter((it) => show(it, j)).map((it) => {
               const off = whyNot(it)
-              return <button key={it.action} className="btn-ghost" disabled={!!off} title={off} onClick={() => run(it, j)}>{it.label}</button>
+              return <button key={it.action} className="btn-ghost" disabled={!!off} title={off} onClick={removes(() => run(it, j))}>{it.label}</button>
             })}</div>
           </div>
         ))}

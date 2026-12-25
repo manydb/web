@@ -7,6 +7,7 @@ import { onPlace } from '../../utils/showing'
 import { withForeignKey } from '../../utils/diagram'
 import { Dialog, askMatch } from '../shell/Dialogs'
 import { Icon } from '../shell/Icon'
+import { removes } from '../shell/Layer'
 import { Select } from '../shell/Select'
 import { ACTIONS, ROW, msg } from '../shell/ui'
 import { CHECK, FIELD, INTRO, LABEL } from '../tools/form'
@@ -48,7 +49,7 @@ export function FkDialog({ sid, from, col, to, onPlan, onClose }: { sid: string;
             <span className={`${LABEL} ${i ? 'max-[760px]:hidden' : ''}`} aria-hidden>{i ? '' : 'Columns'}</span>
             <Select className={FIELD} aria-label={`Column ${i + 1}`} value={p[0]} onChange={(v) => setPair(i, 0, v)} options={mine} /><Icon n="right" className="text-ink-3" />
             <Select className={FIELD} aria-label={`Referenced column ${i + 1}`} value={p[1]} onChange={(v) => setPair(i, 1, v)} options={theirs} />
-            {pairs.length > 1 && <button type="button" className="btn-ghost" aria-label={`Remove pair ${i + 1}`} onClick={() => setPairs(pairs.filter((_, j) => j !== i))}>Remove</button>}
+            {pairs.length > 1 && <button type="button" className="btn-ghost" aria-label={`Remove pair ${i + 1}`} onClick={removes(() => setPairs(pairs.filter((_, j) => j !== i)))}>Remove</button>}
           </div>))}
         <div className={CHECK}><button type="button" onClick={() => setPairs([...pairs, [mine.find((m) => !pairs.some((p) => p[0] === m)) ?? mine[0], nextRef()]])}>Add column pair</button></div>
         <div className={ROW}><label className={LABEL} htmlFor="fk-name">Name</label><input id="fk-name" className={FIELD} value={name} onChange={(e) => setName(e.target.value)} /></div>

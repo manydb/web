@@ -118,3 +118,89 @@ test('a double click that opens from another list selects no text and presses no
   expect(await marked(page)).toMatch(/^select/)
   await page.mouse.up()
 })
+
+// #459. A list that moves up when an entry goes: the second click of a double click lands on the same button of the next entry
+test('a double click on Delete in the history removes one entry, and the next ones stay', async ({ page }) => {
+  await connect(page)
+  await page.getByRole('button', { name: 'New query', exact: true }).first().click()
+  for (const n of [1, 2, 3]) {
+    await page.locator('.cm-content:visible').last().click()
+    await page.keyboard.press('ControlOrMeta+a')
+    await page.keyboard.insertText(`select ${n} as dbl459`)
+    await page.keyboard.press('ControlOrMeta+Enter')
+    await expect(page.getByRole('grid', { name: 'Query result' }).getByRole('gridcell', { name: String(n), exact: true })).toBeVisible()
+  }
+  await page.getByRole('button', { name: 'History', exact: true }).first().click()
+  await page.getByPlaceholder('Search history').fill('dbl459')
+  const listed = page.locator('pre', { hasText: 'dbl459' })
+  await expect(listed).toHaveText(['select 3 as dbl459', 'select 2 as dbl459', 'select 1 as dbl459'])
+  const del = page.getByRole('button', { name: 'Delete', exact: true })
+  await twice(page, del.first())
+  await expect(listed).toHaveText(['select 2 as dbl459', 'select 1 as dbl459'])
+  await del.first().click() // a click of its own still removes the next one
+  await expect(listed).toHaveText(['select 1 as dbl459'])
+})
+
+test('a double click on Dismiss or Stop in the jobs acts on one job, once', async ({ page }) => {
+  const job = (id: string, done: boolean) => ({ id, kind: 'export', title: `job ${id}`, done, err: '', progress: -1, file: '', lines: [], created: `2026-01-01T00:00:0${id}Z` })
+  let jobs = [job('4', false), job('3', true), job('2', true), job('1', true)]
+  const sent: string[] = []
+  await page.route(/\/sessions\/[^/]+\/jobs$/, (r) => r.fulfill({ json: { lost: '', jobs } }))
+  await page.route(/\/sessions\/[^/]+\/jobs\/\d(\/cancel)?$/, (r) => {
+    const id = /jobs\/(\d)/.exec(r.request().url())![1]
+    sent.push(`${r.request().method()} ${id}`)
+    jobs = r.request().method() === 'DELETE' ? jobs.filter((j) => j.id !== id) : jobs.map((j) => (j.id === id ? { ...j, done: true } : j))
+    return r.fulfill({ json: {} })
+  })
+  await connect(page)
+  await page.getByRole('button', { name: /^Jobs/ }).last().click()
+  const drawer = page.getByRole('region', { name: 'Jobs', exact: true }), titles = drawer.locator('[title^="job "]')
+  await expect(titles).toHaveText(['job 4', 'job 3', 'job 2', 'job 1'])
+  await twice(page, drawer.getByRole('button', { name: 'Stop', exact: true })) // Dismiss comes in its place
+  expect(sent).toEqual(['POST 4'])
+  await expect(titles).toHaveCount(4)
+  await twice(page, drawer.getByRole('button', { name: 'Dismiss', exact: true }).first())
+  expect(sent).toEqual(['POST 4', 'DELETE 4'])
+  await expect(titles).toHaveText(['job 3', 'job 2', 'job 1'])
+})
+
+test('a double click on Undo in the staged changes takes one back and sends nothing', async ({ page }) => {
+  await connect(page)
+  await rowsOf(page, 'customers').last().click()
+  const grid = page.getByRole('grid', { name: 'Table data' })
+  await expect(grid).toBeVisible()
+  for (const name of ['Ann', 'Bob', 'Cy']) {
+    await grid.getByRole('gridcell', { name, exact: true }).click()
+    await page.getByRole('button', { name: 'Delete row', exact: true }).click()
+  }
+  const undo = page.getByRole('button', { name: /^Undo change to/ }), list = page.getByRole('button', { name: 'Show list', exact: true })
+  if (await list.count()) await list.click()
+  await expect(undo).toHaveCount(3)
+  await twice(page, undo.last()) // the list ends where it did: the entry before it comes under the pointer
+  await expect(undo).toHaveCount(2)
+  await twice(page, undo.first()) // the list starts lower: the buttons above it come under the pointer
+  await expect(undo).toHaveCount(1)
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+})
+
+test('a double click on Close closes one tab', async ({ page }) => { // the text of a query goes with its tab, without a question
+  await connect(page)
+  const names = tabNames(page), before = await names.count()
+  for (let n = 1; n <= 3; n++) { await page.getByRole('button', { name: 'New query', exact: true }).first().click(); await expect(names).toHaveCount(before + n) }
+  await twice(page, page.getByRole('button', { name: /^Close Query/ }).first(), 6)
+  await expect(names).toHaveCount(before + 2)
+})
+
+test('a double click on Remove this filter takes one filter out', async ({ page }) => {
+  await connect(page)
+  await rowsOf(page, 'customers').last().click()
+  await expect(page.getByRole('grid', { name: 'Table data' })).toBeVisible()
+  const bar = page.getByRole('group', { name: 'Filters', exact: true }), values = bar.getByRole('textbox', { name: 'Filter value' })
+  if (!(await bar.count())) await page.getByRole('button', { name: /^Filter/ }).first().click()
+  await expect(values).toHaveCount(1)
+  for (let n = 2; n <= 4; n++) { await bar.getByRole('button', { name: 'Add filter', exact: true }).click(); await expect(values).toHaveCount(n) }
+  for (let n = 0; n < 4; n++) await values.nth(n).fill(`value ${n}`)
+  await twice(page, bar.getByRole('button', { name: 'Remove this filter' }).first(), 6)
+  await expect(values).toHaveCount(3)
+  await expect(values.first()).toHaveValue('value 1')
+})
