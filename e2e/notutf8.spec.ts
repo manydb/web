@@ -51,6 +51,7 @@ test('a text that is not UTF-8 keeps its bytes', async ({ page }) => {
   await expect(page.getByText('Copied 1 row')).toBeVisible()
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("1\tedited\t\\x61ff62\t\\x00ff\t\tNULL")
   await act('paste_rows')
+  await expect(cell(2, 1)).toHaveText('edited') // the pasted row is there: the one that stood in its place shows the same text
   await expect(cell(2, 2)).toHaveText('\\x61ff62')
   await type(2, 0, '3')
   await send()
@@ -129,7 +130,7 @@ test('a text that reads like binary data stays one in a copied and a pasted row'
   const pasteAs = async (id: string) => {
     await cell(1, 1).click()
     await act('paste_rows')
-    await expect(cell(2, 1)).toHaveText('\\x00ff')
+    await expect(cell(2, 0)).toHaveText('1') // the pasted row is there: the one that stood in its place shows the same b
     await cell(2, 0).dblclick(); await dlg.getByLabel(/^Value of /).fill(id); await dlg.getByRole('button', { name: 'Save', exact: true }).click()
     await send()
   }
