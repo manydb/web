@@ -246,6 +246,7 @@ export type ResultData = {
   cutId?: string // some large binary cells are cut (utils/cutcell.ts): the result on the server that has them whole
   shown?: Shown // the text of the cells that hold a geometry (utils/geom.ts)
   notText?: Marks // the cells that hold a text that is not UTF-8 (utils/rawtext.ts)
+  isText?: Marks // the cells that hold another text which can read like binary data
   docsLeft?: boolean // docs was left out, because it is large: ask for it with onlyDocs
   hasRows: boolean; message?: string; durationMs: number; truncated: boolean; editable: boolean
   next?: string; prev?: string // a table page: how the server finds the page after it and the one before (Place.beside)

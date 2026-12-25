@@ -15,6 +15,7 @@ import { addFilter, at, emptyQuery, move, noValue, onText, removeFilter, removeT
 import { copyText } from '../../utils/copy'
 import { msg } from '../shell/ui'
 import { Icon } from '../shell/Icon'
+import { removes } from '../shell/Layer'
 import { Palette } from '../shell/Palette'
 import { Select } from '../shell/Select'
 
@@ -92,7 +93,7 @@ export function BuilderTab({ sid, info, meta, tabKey, first, initial, onQuery, s
       onChange={(x) => { const [table, name] = x.split('\x00'); set({ table, name, agg: name === '*' ? 'count' : v.name === '*' ? '' : v.agg }) }}
       options={[...(v.name ? [] : [{ value: '', label: 'Choose a column' }]), ...all, { value: id(v.name === '*' ? v.table : rowsOf, '*'), label: 'rows' }]} />
   </>
-  const x = (label: string, next: () => Query) => <button className="btn-ghost btn-icon flex-none text-ink-3 hover:text-del" aria-label={label} title={label} onClick={(e) => removed(e, next())}><Icon n="x" /></button>
+  const x = (label: string, next: () => Query) => <button className="btn-ghost btn-icon flex-none text-ink-3 hover:text-del" aria-label={label} title={label} onClick={removes((e) => removed(e, next()))}><Icon n="x" /></button>
   const arrows = (what: string, i: number, n: number, go: (d: number) => Query) => <>
     <button className="btn-ghost btn-icon flex-none text-ink-3" aria-label={`Move ${what} up`} title="Move up" disabled={i === 0} onClick={() => setQ(go(-1))}><Icon n="caret" className="rotate-180" /></button>
     <button className="btn-ghost btn-icon flex-none text-ink-3" aria-label={`Move ${what} down`} title="Move down" disabled={i === n - 1} onClick={() => setQ(go(1))}><Icon n="caret" /></button>

@@ -49,7 +49,7 @@ import { showing, whereIs, type Place } from '../../utils/showing'
 import { keywordsFor, completionKeys, completionSource, openCompletion, preselect, type Env } from './Completion'
 import { cmTheme } from './cmtheme'
 import { addShown, copiedGeom, geomText, rowGeom } from '../../utils/geom'
-import { held, isRaw, typedOver } from '../../utils/rawtext'
+import { held, kindOf, notUTF8, typedOver } from '../../utils/rawtext'
 import { compareValues, normItem, pinIdOf, startsWith, stmtAt } from '../../utils/results'
 import { Sql } from '../shell/Sql'
 import { sqlBidi } from './bidi'
@@ -307,7 +307,7 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
     try {
       await stream('POST', `/sessions/${sid}/exec/stream`, req, (ev, d) => {
         if (ev === 'columns') { items[d.i] = { n: ++resultNo.current, stmt: d.stmt, label: d.label || undefined, columns: d.columns ?? [], cells: [], affected: 0, hasRows: true, durationMs: 0, truncated: false, editable: false }; if (d.i === 0) { setActive(kept); setRsort([]); setSel(null) } show(true) }
-        else if (ev === 'rows') { items[d.i].shown = addShown(items[d.i].shown, items[d.i].cells.length, d.shown); items[d.i].notText = addShown(items[d.i].notText, items[d.i].cells.length, d.notText); items[d.i].cells.push(...d.cells); show() }
+        else if (ev === 'rows') { items[d.i].shown = addShown(items[d.i].shown, items[d.i].cells.length, d.shown); items[d.i].notText = addShown(items[d.i].notText, items[d.i].cells.length, d.notText); items[d.i].isText = addShown(items[d.i].isText, items[d.i].cells.length, d.isText); items[d.i].cells.push(...d.cells); show() }
         else if (ev === 'done') {
           const it = items[d.i] ?? { n: ++resultNo.current, stmt: d.stmt, columns: [], cells: [], affected: 0, hasRows: false, durationMs: 0, truncated: false, editable: false }
           items[d.i] = { ...it, label: d.label || it.label, error: d.error || undefined, affected: d.affected, message: d.message, noticeId: d.noticeId || undefined, durationMs: d.durationMs, truncated: d.truncated, hasRows: d.hasRows, docs: d.docs ?? undefined, editable: !!d.editable, table: d.table ?? undefined, resultId: d.resultId || undefined, cursor: d.cursor || undefined }
@@ -548,7 +548,7 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
     if (!p.supported || !p.result) return { notes: [p.reason ?? 'Nothing more to load'] } // running the statement again would write
     const add = normItem(p.result), pageSize = x.pageSize ?? x.cells.length, notes = p.notice ? [p.notice] : []
     if (p.replace && !startsWith(add.cells, x.cells)) notes.splice(0, p.notice ? 1 : 0, 'The statement ran again and its rows came in another order, so the whole result was replaced') // in place of the notice, which says the first half
-    return { replace: p.replace, notes, next: p.replace ? { ...add, label: x.label, pinned: x.pinned, db: x.db, schema: x.schema, pageSize } : { ...x, cells: [...x.cells, ...add.cells], shown: addShown(x.shown && { ...x.shown }, x.cells.length, add.shown), notText: addShown(x.notText && { ...x.notText }, x.cells.length, add.notText), docs: x.docs && add.docs ? [...x.docs, ...add.docs] : x.docs, truncated: !!p.more, cursor: add.cursor, pageSize, durationMs: x.durationMs + add.durationMs } }
+    return { replace: p.replace, notes, next: p.replace ? { ...add, label: x.label, pinned: x.pinned, db: x.db, schema: x.schema, pageSize } : { ...x, cells: [...x.cells, ...add.cells], shown: addShown(x.shown && { ...x.shown }, x.cells.length, add.shown), notText: addShown(x.notText && { ...x.notText }, x.cells.length, add.notText), isText: addShown(x.isText && { ...x.isText }, x.cells.length, add.isText), docs: x.docs && add.docs ? [...x.docs, ...add.docs] : x.docs, truncated: !!p.more, cursor: add.cursor, pageSize, durationMs: x.durationMs + add.durationMs } }
   }
   const loadMore = async () => {
     if (!cur?.truncated) return notify('Nothing more to load')
@@ -574,7 +574,7 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
     const row = cur?.hasRows ? gridRows.find((r) => r.key === sel) : undefined, range = cursor.range
     if (!row) return notify('Select a row first')
     if (range) { // the rectangle, tab separated, as in the table tab
-      const text = plainText(gridRows.slice(range.r0, range.r1 + 1).map((r) => shownRow(r).slice(range.c0, range.c1 + 1)))
+      const text = plainText(gridRows.slice(range.r0, range.r1 + 1).map((r) => shownRow(r).slice(range.c0, range.c1 + 1)), cur!.columns.slice(range.c0, range.c1 + 1).map((c) => c.type), info.caps.Dialect)
       return copyText(text).then(() => notify(`Copied ${(range.r1 - range.r0 + 1) * (range.c1 - range.c0 + 1)} cells`), (e) => notify(String(e)))
     }
     copyText(plainText([[shownRow(row)[colRef.current] ?? null]])).then(() => notify('Copied the cell'), (e) => notify(String(e)))
@@ -593,7 +593,7 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
     if (!sortedRows.length) return notify('Nothing to copy')
     const ci = name ? ids.indexOf(name) : Math.min(colRef.current, cur.columns.length - 1)
     if (ci < 0) return
-    copyText(columnText(sortedRows.length, ci, (r, c) => heldVal(sortedRows[r], c))).then(() => notify(copiedColumn(sortedRows.length, ids[ci], cur.truncated ? 'the query returns more' : '')), (e) => notify(String(e)))
+    copyText(columnText(sortedRows.length, ci, (r, c) => heldVal(sortedRows[r], c), cur.columns[ci].type, info.caps.Dialect)).then(() => notify(copiedColumn(sortedRows.length, ids[ci], cur.truncated ? 'the query returns more' : '')), (e) => notify(String(e)))
   }
   const colAct = (action: string, col: string) => {
     switch (action) {
@@ -765,7 +765,7 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
   // header menu sort: the loaded rows are sorted here (NULL first, numbers by value, whatever the column is declared as); keys stay 'r<original index>', so pending changes keep their rows
   const sortedRows = useMemo((): GridRow[] => {
     if (!cur) return []
-    const rows = (cur.cells ?? []).map((cells, i): GridRow => ({ key: 'r' + i, cells, state: P.deletes.has('r' + i) ? 'deleted' : 'clean', geom: cur.shown?.[i], notText: cur.notText?.[i] }))
+    const rows = (cur.cells ?? []).map((cells, i): GridRow => ({ key: 'r' + i, cells, state: P.deletes.has('r' + i) ? 'deleted' : 'clean', geom: cur.shown?.[i], notText: cur.notText?.[i], isText: cur.isText?.[i] }))
     if (!rsort.length) return rows
     const idx = rsort.map((x) => ({ i: ids.indexOf(x.Column), desc: x.Desc })).filter((x) => x.i >= 0)
     return rows.sort((a, b) => {
@@ -801,13 +801,13 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
     if (cur?.table?.rest && loaded.length) {
       try {
         const full = await api<ResultData>('POST', `/sessions/${sid}/results/${rid}/whole`, { rows: loaded.map((r) => rowNo(r.key)) }), rest = full.columns.map((c) => ({ ...c, auto: c.auto || curCols.some((s) => s.name === c.name) })) // auto: not taken from here
-        loaded.forEach((r, i) => { const vals = dupVals(rest, full.cells[i], undefined, show, full.docs?.[i], full.notText?.[i]); Object.keys(vals).forEach((n) => more.add(n)); whole.set(r.key, { vals, like: full.docs?.[i] }) })
+        loaded.forEach((r, i) => { const vals = dupVals(rest, full.cells[i], undefined, show, full.docs?.[i], (c) => kindOf(info.caps.Dialect, { cells: full.cells[i], notText: full.notText?.[i], isText: full.isText?.[i] }, c)); Object.keys(vals).forEach((n) => more.add(n)); whole.set(r.key, { vals, like: full.docs?.[i] }) })
       } catch (e) { txLost(e); return notify(`Not duplicated: ${e instanceof Error ? e.message : String(e)}`) }
       if (!resultsNow.current.some((r) => r.resultId === rid)) return notify('Not duplicated: the rows were read again meanwhile. Try once more') // or another statement was run
     }
     const add = picked.map((r) => {
       const w = whole.get(r.key), { like, from } = r.state === 'new' ? P.inserts.find((n) => 'n' + n.id === r.key)! : { like: w?.like ?? cur?.docs?.[rowNo(r.key)], from: r.key }
-      return { id: nextId.current++, like, from, vals: r.state === 'new' ? { ...edited[r.key] } : { ...dupVals(curCols, r.cells, edited[r.key], show, like, r.notText), ...w?.vals } }
+      return { id: nextId.current++, like, from, vals: r.state === 'new' ? { ...edited[r.key] } : { ...dupVals(curCols, r.cells, edited[r.key], show, like, (c) => kindOf(info.caps.Dialect, r, c)), ...w?.vals } }
     })
     change((p) => ({ ...p, inserts: addUnder(p.inserts, add, picked[picked.length - 1].key) })); goTo('n' + add[0].id)
     if (more.size) notify(`Duplicated with ${[...more].join(', ')}, which the result does not show`)
@@ -954,7 +954,7 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
   }
   // find / replace over the result's rows; replace edits through the pending changes, so it is offered only when the result is editable
   const cellVal = (r: GridRow, ci: number) => show(edited[r.key]?.[cur!.columns[ci].name], r.cells[ci])
-  const heldVal = (r: GridRow, ci: number, server = r.cells[ci]) => held(edited[r.key]?.[cur!.columns[ci].name], server, r.notText?.includes(ci), show) // for a copy
+  const heldVal = (r: GridRow, ci: number, server = r.cells[ci]) => held(edited[r.key]?.[cur!.columns[ci].name], server, kindOf(info.caps.Dialect, r, ci, server), show) // for a copy
   const stepRes = (dir: 1 | -1, f = find) => {
     if (!f || !cur) return
     if (!f.text) return notify('Type what to find')
@@ -964,7 +964,7 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
     goTo(gridRows[hit.r].key, hit.c)
   }
   const replaceCell = (r: GridRow, ci: number, f: FindState, into: Pend) => {
-    if (r.state === 'deleted' || cur!.columns[ci].computed || isRaw(heldVal(r, ci))) return null
+    if (r.state === 'deleted' || cur!.columns[ci].computed || notUTF8(heldVal(r, ci))) return null
     const v = cellVal(r, ci), out = v === null ? null : replaceIn(v, f, f.replace)
     return out === null ? null : setEdit(into, r.key, cur!.columns[ci].name, out)
   }
@@ -982,7 +982,7 @@ export function QueryTab({ built, onBuild, sid, info, meta, initial, initSecond,
     for (const r of gridRows) ids.forEach((c, ci) => {
       if (!(find.col === '' || find.col === c)) return
       if (find.col === '' && pk.includes(cur!.columns[ci].name)) { if (r.state !== 'deleted' && cellMatches(cellVal(r, ci), find)) skipped++; return } // Any column leaves primary keys alone
-      if (r.state !== 'deleted' && !cur!.columns[ci].computed && isRaw(heldVal(r, ci)) && cellMatches(cellVal(r, ci), find)) notText++
+      if (r.state !== 'deleted' && !cur!.columns[ci].computed && notUTF8(heldVal(r, ci)) && cellMatches(cellVal(r, ci), find)) notText++
       const q = replaceCell(r, ci, find, p); if (q) { p = q; n++ }
     })
     if (n) { record(); setPends((m) => ({ ...m, [rid]: p })) }

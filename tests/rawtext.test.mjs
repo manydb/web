@@ -1,16 +1,16 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { formatRows, plainText, readClip } from '../src/utils/copy.ts'
+import { formatRows, keepCopy, plainText, readClip } from '../src/utils/copy.ts'
 import { dupVals, newerValues } from '../src/utils/pending.ts'
-import { cellText, held, typedOver } from '../src/utils/rawtext.ts'
+import { cellText, held, kindOf, pasted, typedOver } from '../src/utils/rawtext.ts'
 
 const raw = { $text: '61ff62' }, shown = (v, server) => (v === undefined ? server : v === null || v.$ === 'null' ? null : typeof v === 'string' ? v : 'other')
 
 test('engine#1128: a copied row holds the bytes of a text that is not UTF-8', () => {
-  const cols = [{ name: 'id', auto: true }, { name: 'bad' }, { name: 'looks' }, { name: 'n' }], cells = ['1', '\\x61ff62', '\\x61ff62', null]
-  assert.deepEqual(dupVals(cols, cells, undefined, shown, undefined, [1]), { bad: raw, looks: '\\x61ff62', n: { $: 'null' } })
-  assert.deepEqual(dupVals(cols, cells, { bad: 'typed', looks: raw }, shown, undefined, [1]), { bad: 'typed', looks: raw, n: { $: 'null' } })
-  assert.deepEqual(held({ $: 'null' }, '\\x61ff62', true, shown), null)
+  const cols = [{ name: 'id', auto: true }, { name: 'bad' }, { name: 'looks' }, { name: 'n' }], cells = ['1', '\\x61ff62', '\\x61ff62', null], bad = (i) => (i === 1 ? 'notText' : undefined)
+  assert.deepEqual(dupVals(cols, cells, undefined, shown, undefined, bad), { bad: raw, looks: '\\x61ff62', n: { $: 'null' } })
+  assert.deepEqual(dupVals(cols, cells, { bad: 'typed', looks: raw }, shown, undefined, bad), { bad: 'typed', looks: raw, n: { $: 'null' } })
+  assert.deepEqual(held({ $: 'null' }, '\\x61ff62', 'notText', shown), null)
 })
 
 test('engine#1128: it is copied as \\x and hex digits, and the own paste has the bytes', () => {
@@ -42,4 +42,28 @@ test('hex digits typed over such a text are the bytes of a text', () => {
   assert.equal(cellText(raw), '\\x61ff62')
   const p = { edits: { r0: { b: raw } }, deletes: new Set(), inserts: [] }
   assert.match(newerValues(p, [{ name: 'id', pk: true }, { name: 'b' }], () => ['1', 'x'], () => ['1', 'y']), /yours is \\x61ff62$/)
+})
+
+test('engine#1148: in SQLite a copied cell stays the text or the bytes it is', () => {
+  const text = { $text: '5c7830306666' }, bytes = { $bytes: '00ff' }, cols = [{ name: 'b', type: 'BLOB' }, { name: 's', type: 'TEXT' }]
+  const row = { cells: ['\\x00ff', '\\x00ff'], isText: [0] }, cells = row.cells.map((v, i) => held(undefined, v, kindOf('sqlite', row, i), shown))
+  assert.deepEqual(cells, [text, bytes])
+  assert.deepEqual(row.cells.map((v, i) => held(undefined, v, kindOf('mysql', row, i), shown)), row.cells) // the column says what it is
+  assert.deepEqual(dupVals(cols, row.cells, undefined, shown, undefined, (i) => kindOf('sqlite', row, i)), { b: text, s: bytes })
+  assert.deepEqual(cells.map(cellText), row.cells)
+  for (const [fmt, want] of [['Plain', '\\\\x00ff\t\\x00ff'], ['CSV', '\\\\x00ff,\\x00ff']]) { // clipMarked of the terminal: one more backslash for the text in the BLOB column
+    const t = formatRows(fmt, cols, [cells], {}, 'sqlite')
+    assert.equal(t, want)
+    assert.deepEqual(readClip(t, {})[0].map((v, i) => pasted('sqlite', cols[i].type, v)), [text, bytes])
+    keepCopy('something else', []) // another browser tab, or the terminal
+    assert.deepEqual(readClip(t, {})[0].map((v, i) => pasted('sqlite', cols[i].type, v)), [text, '\\x00ff'])
+  }
+  assert.equal(plainText([[text]], ['BLOB'], 'sqlite'), '\\x00ff') // one value alone is copied as it is
+  assert.equal(formatRows('INSERT Statement', cols, [cells], {}, 'sqlite', 't'), `INSERT INTO "t" ("b", "s") VALUES ('\\x00ff', X'00ff');`)
+  assert.deepEqual(cells.map((v) => pasted('mysql', 'blob', v)), ['\\x00ff', '\\x00ff'])
+  assert.equal(pasted('sqlite', 'BLOB', '\\x00ff'), '\\x00ff') // typed digits, or those of another program, are bytes there
+  assert.equal(pasted('sqlite', 'TEXT', '\\\\x00ff'), '\\\\x00ff')
+  assert.equal(pasted('sqlite', 'BLOB', '\\\\server\\x00'), '\\\\server\\x00')
+  assert.deepEqual(typedOver(text, '\\x00ff'), text) // the editor was closed as it is
+  assert.equal(typedOver(text, '\\x01'), '\\x01')
 })

@@ -5,6 +5,7 @@ import { Dialog } from '../shell/Dialogs'
 import { Select } from '../shell/Select'
 import { ACTIONS } from '../shell/ui'
 import { Icon } from '../shell/Icon'
+import { removes } from '../shell/Layer'
 import { PICK } from './ledger'
 
 export function SortDialog({ columns, sort, onApply, onClose }: { columns: string[]; sort: Sort[]; onApply: (s: Sort[]) => void; onClose: () => void }) {
@@ -17,7 +18,7 @@ export function SortDialog({ columns, sort, onApply, onClose }: { columns: strin
           <span className="w-5 font-mono text-small text-ink-3 text-right">{i + 1}</span>
           <Select className={`${PICK} min-w-[168px]`} aria-label={`Column ${i + 1}`} value={r.Column} onChange={(v) => set(i, { Column: v })} options={columns} />
           <Select look="choice" aria-label={`Direction ${i + 1}`} value={r.Desc ? 'desc' : 'asc'} onChange={(v) => set(i, { Desc: v === 'desc' })} options={[{ value: 'asc', label: 'Ascending' }, { value: 'desc', label: 'Descending' }]} />
-          <button className="btn-ghost" aria-label={`Remove column ${i + 1}`} onClick={() => setRows(rows.filter((_, j) => j !== i))}>Remove</button>
+          <button className="btn-ghost" aria-label={`Remove column ${i + 1}`} onClick={removes(() => setRows(rows.filter((_, j) => j !== i)))}>Remove</button>
         </div>
       ))}
       <div className={ACTIONS}>

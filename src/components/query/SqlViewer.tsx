@@ -12,6 +12,7 @@ import { openRecentFile, openSqlFile } from '../../utils/files'
 import { useKeymap } from '../../hooks/useKeymap'
 import { RecentDialog } from '../shell/RecentDialog'
 import { Icon } from '../shell/Icon'
+import { removes } from '../shell/Layer'
 import { msg } from '../shell/ui'
 
 type File = { name: string; text: string }
@@ -51,7 +52,7 @@ export function SqlViewer() {
               e.preventDefault()
             }}
             className={`group flex items-center gap-2 pl-3.5 pr-1.5 cursor-pointer whitespace-nowrap border-r border-rule ${i === current ? 'text-ink bg-canvas shadow-[inset_0_2px_0_var(--accent)]' : 'text-ink-2 hover:text-ink hover:bg-hover'}`} onClick={() => { current = i; bump((n) => n + 1) }}>
-            {x.name}<button className="btn-ghost btn-icon" aria-label={`Close ${x.name}`} onClick={(e) => { e.stopPropagation(); close(i) }}><Icon n="x" /></button>
+            {x.name}<button className="btn-ghost btn-icon" aria-label={`Close ${x.name}`} onClick={(e) => { e.stopPropagation(); removes(() => close(i))(e) }}><Icon n="x" /></button>
           </div>
         ))}
       </div>
