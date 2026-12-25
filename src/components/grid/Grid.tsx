@@ -15,7 +15,7 @@ import { Icon } from '../shell/Icon'
 
 export { isNumeric } from './numeric'
 
-export type GridRow = { key: string; cells: (string | null)[]; state: 'clean' | 'new' | 'deleted'; geom?: Record<number, string> /* the text of the cells that hold a geometry, by column */; notText?: number[] /* the columns that hold a text that is not UTF-8 */ }
+export type GridRow = { key: string; cells: (string | null)[]; state: 'clean' | 'new' | 'deleted'; geom?: Record<number, string> /* the text of the cells that hold a geometry, by column */; notText?: number[] /* the columns that hold a text that is not UTF-8 */; isText?: number[] /* and another one that can read like binary data */ }
 
 type Props = {
   columns: ResultCol[]

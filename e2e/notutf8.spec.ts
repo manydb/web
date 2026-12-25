@@ -81,3 +81,52 @@ test('a text that is not UTF-8 keeps its bytes', async ({ page }) => {
   await runSQL(page, 'drop table odd')
   await expect(page.getByRole('tab', { name: 'ok 1 drop table odd' })).toBeVisible()
 })
+
+// A BLOB column of SQLite can hold a text that reads like binary data, and a TEXT column binary data: a pasted row has the same (engine#1148).
+test('a text that reads like binary data stays one in a copied and a pasted row', async ({ page }) => {
+  await page.addInitScript(() => {
+    let text = ''
+    navigator.clipboard.writeText = async (t) => { text = t }
+    navigator.clipboard.readText = async () => text
+  })
+  await page.goto('/')
+  await page.getByRole('button', { name: /^Connect to / }).nth(3).click()
+  await expect(item(page, 'customers')).toBeVisible()
+  await runSQL(page, "create table if not exists looks (id integer primary key, b blob, s text); insert or replace into looks values (1, '\\x00ff', x'00ff')")
+  await expect(page.getByRole('tab', { name: /^ok 2 insert/ })).toBeVisible()
+  await page.reload()
+  await item(page, 'looks').click()
+  const grid = page.getByRole('grid', { name: 'Table data' }), cell = (r: number, c: number) => grid.locator('[role=row]').nth(r).locator(`[data-c="${c}"]`)
+  const staged = page.getByRole('region', { name: 'Staged changes' }), dlg = page.getByRole('dialog')
+  const act = (action: string) => page.evaluate((a) => { window.dispatchEvent(new CustomEvent('manydb:action', { detail: { action: a }, cancelable: true })) }, action)
+  const send = async () => { await staged.getByRole('button', { name: 'Send changes' }).click(); await expect(staged).toBeHidden() }
+  const pasteAs = async (id: string) => {
+    await cell(1, 1).click()
+    await act('paste_rows')
+    await expect(cell(2, 1)).toHaveText('\\x00ff')
+    await cell(2, 0).dblclick(); await dlg.getByLabel(/^Value of /).fill(id); await dlg.getByRole('button', { name: 'Save', exact: true }).click()
+    await send()
+  }
+
+  await cell(1, 1).click()
+  await page.getByRole('button', { name: /^Duplicate/ }).and(page.locator(':visible')).first().click()
+  await expect(cell(2, 1)).toHaveText('\\x00ff')
+  await send()
+  await cell(1, 1).click()
+  await act('copy_rows')
+  await expect(page.getByText('Copied 1 row')).toBeVisible()
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('1\t\\\\x00ff\t\\x00ff')
+  await pasteAs('3')
+  await page.reload() // the page knows nothing of the copy any more, as another program: the BLOB column says which one it was
+  await expect(cell(1, 1)).toHaveText('\\x00ff')
+  await page.evaluate(() => navigator.clipboard.writeText('1\t\\\\x00ff\tx'))
+  await pasteAs('4')
+
+  await runSQL(page, 'select id, typeof(b), hex(b), typeof(s), hex(s) from looks order by id')
+  const result = page.getByRole('grid', { name: 'Query result' }).last(), at = (r: number, c: number) => result.locator('[role=row]').nth(r).locator(`[data-c="${c}"]`)
+  for (const [i, row] of [['1', 'text', '5C7830306666', 'blob', '00FF'], ['2', 'text', '5C7830306666', 'blob', '00FF'], ['3', 'text', '5C7830306666', 'blob', '00FF'], ['4', 'text', '5C7830306666', 'text', '78']].entries()) {
+    for (const [c, v] of row.entries()) await expect(at(i + 1, c)).toHaveText(v)
+  }
+  await runSQL(page, 'drop table looks')
+  await expect(page.getByRole('tab', { name: 'ok 1 drop table looks' })).toBeVisible()
+})
