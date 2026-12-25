@@ -2,7 +2,7 @@
 // Rows are keyed 'r<index>' for a row the server returned and 'n<id>' for a new one. Query results use this; the table tab keeps its own PK-keyed copy.
 import type { Val } from './api'
 // @ts-ignore: node --test (web/test) needs the .ts extension that tsc refuses
-import { cellText, held, isRaw } from './rawtext.ts'
+import { cellText, held, isRaw, type Kind } from './rawtext.ts'
 
 export type Edits = Record<string, Record<string, Val>>
 export type Insert = { id: number; vals: Record<string, Val>; like?: string; from?: string; under?: string } // under = the key of the loaded row it stands under (the last row without it). Of a copy, for the types its text does not show: like = the document of the row behind it, from = the key of that row
@@ -82,7 +82,7 @@ export function inPlace(p: Pend, rows: { key: string }[]): Pend {
 }
 // storedRow is where a new row that was sent stands among the rows read since, found by the key that was typed; -1 when the server made the key.
 export function storedRow(n: Insert, columns: Col[], cells: (string | null)[][]): number {
-  const pk = columns.flatMap((c, i) => (c.pk ? [i] : [])), key = pk.map((i) => n.vals[columns[i].name])
+  const pk = columns.flatMap((c, i) => (c.pk ? [i] : [])), key = pk.map((i) => { const v = n.vals[columns[i].name]; return isRaw(v) ? cellText(v) : v })
   return pk.length && key.every((v) => typeof v === 'string') ? cells.findIndex((r) => pk.every((c, i) => r[c] === key[i])) : -1
 }
 
@@ -159,14 +159,14 @@ export function onNewRows(p: Pend, columns: Col[], old: (string | null)[][], nex
 
 // dupVals: the values of a duplicated row. What the server fills by itself (an auto increment key) is left out;
 // any other key is copied, so sending fails until the user has changed it. A NULL stays NULL, but a field that doc (the
-// row's document, ResultData.docs) does not hold only reads as one: the copy must not get it. notText: the columns that hold a text that is not UTF-8.
-export function dupVals(columns: Col[], cells: (string | null)[], edited: Record<string, Val> | undefined, shown: (v: Val | undefined, server: string | null) => string | null, doc?: string, notText?: number[]): Record<string, Val> {
+// row's document, ResultData.docs) does not hold only reads as one: the copy must not get it. kind: what the cell of a column is where its text does not say it.
+export function dupVals(columns: Col[], cells: (string | null)[], edited: Record<string, Val> | undefined, shown: (v: Val | undefined, server: string | null) => string | null, doc?: string, kind?: (i: number) => Kind): Record<string, Val> {
   const vals: Record<string, Val> = {}
   let has: object | undefined
   try { has = doc ? JSON.parse(doc) : undefined } catch { /* not a document */ }
   columns.forEach((c, i) => {
     if (c.auto) return
-    const v = held(edited?.[c.name], cells[i] ?? null, notText?.includes(i), shown)
+    const v = held(edited?.[c.name], cells[i] ?? null, kind?.(i), shown)
     if (v === null && has && !Object.hasOwn(has, c.name) && !(edited && c.name in edited)) return
     vals[c.name] = v === null ? { $: 'null' } : v
   })

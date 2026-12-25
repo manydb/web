@@ -18,10 +18,10 @@ export function cellsAs(fmt: CopyFormat, rect: Rect, cols: ResultCol[], cell: (r
 }
 
 // one value per line, quoted where Copy cells quotes it: a value with a line break in it is one value for the paste too
-export function columnText(n: number, c: number, cell: (r: number, c: number) => Cell): string {
+export function columnText(n: number, c: number, cell: (r: number, c: number) => Cell, type?: string, dialect?: string): string {
   const out: Cell[][] = []
   for (let r = 0; r < n; r++) out.push([cell(r, c)])
-  return plainText(out)
+  return plainText(out, [type], dialect)
 }
 
 // columnIds names each result column once: a join returns two "id" columns, the second is "id (2)". A column without a name
