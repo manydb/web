@@ -81,3 +81,29 @@ test('a text that is not UTF-8 keeps its bytes', async ({ page }) => {
   await runSQL(page, 'drop table odd')
   await expect(page.getByRole('tab', { name: 'ok 1 drop table odd' })).toBeVisible()
 })
+
+// The filter has what the page shows of the cell, and the server finds the text of those bytes by it (engine#1144).
+test('a text that is not UTF-8 is filtered by and followed', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: /^Connect to / }).nth(3).click()
+  await expect(item(page, 'customers')).toBeVisible()
+  await runSQL(page, `create table odd_to (k text primary key, n text); create table odd_from (id integer primary key, k text references odd_to (k));
+    insert into odd_to values (cast(x'61ff62' as text), 'bytes'), ('a', 'plain'); insert into odd_from values (1, cast(x'61ff62' as text)), (2, 'a')`)
+  await expect(page.getByRole('tab', { name: /^ok 4 insert/ })).toBeVisible()
+  await page.reload() // the sidebar reads the tables again
+  await item(page, 'odd_from').click()
+  const rows = page.getByRole('grid', { name: 'Table data' }).locator('[role=row]:visible'), cell = (r: number, c: number) => rows.nth(r).locator(`[data-c="${c}"]`)
+  const act = (action: string) => page.evaluate((a) => { window.dispatchEvent(new CustomEvent('manydb:action', { detail: { action: a }, cancelable: true })) }, action)
+  await expect(rows).toHaveCount(3) // the header is one
+  await cell(1, 1).click()
+  await act('quick_filter')
+  await expect(page.getByLabel('Filter value')).toHaveValue('\\x61ff62')
+  await expect(rows).toHaveCount(2)
+  await expect(cell(1, 0)).toHaveText('1')
+  await cell(1, 1).click()
+  await act('follow_fk')
+  await expect(cell(1, 1)).toHaveText('bytes')
+  await expect(rows).toHaveCount(2)
+  await runSQL(page, 'drop table odd_from; drop table odd_to')
+  await expect(page.getByRole('tab', { name: 'ok 2 drop table odd_to' })).toBeVisible()
+})
