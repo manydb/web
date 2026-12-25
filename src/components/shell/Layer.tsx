@@ -25,6 +25,10 @@ export function endClick() {
   for (const t of types) window.addEventListener(t, hear, true)
 }
 
+// removes is for a button that takes its own row (or tab) away: one double click takes one. By the second click the list has moved up, or the dialog
+// has shrunk, and the same button of the next row is under the pointer, or another one: that click goes nowhere.
+export const removes = (f: (e: React.MouseEvent) => void) => (e: React.MouseEvent) => { if (e.detail < 2) { endClick(); f(e) } }
+
 export function Layer({ onClose, children }: { onClose: () => void; children: ReactNode }) {
   const close = useRef(onClose); close.current = onClose
   useEffect(() => {

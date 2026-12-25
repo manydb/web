@@ -31,7 +31,7 @@ import { DROP_ROW_EDITS, addUnder, besideCell, discardQuestion, droppedEdits, du
 import { SortDialog } from './SortDialog'
 import { TabMenu } from '../shell/TabMenu'
 import { Tree } from './Tree'
-import { Layer, MENU, at as place, panelKeys, useFocusHome, useKeepFocus, useReturnFocus } from '../shell/Layer'
+import { Layer, MENU, at as place, panelKeys, removes, useFocusHome, useKeepFocus, useReturnFocus } from '../shell/Layer'
 import { BulkUpdateDialog } from '../tools/BulkUpdateDialog'
 import { ColumnDialog, planMoveColumn } from '../tools/ColumnDialogs'
 import { copiedColumn, copyText, formatRows, plainText, readClip, withoutHeader, type CopyFormat } from '../../utils/copy'
@@ -906,7 +906,7 @@ export function DataTab({ sid, info: session, meta, obj, notify, active, initFil
                           {m.kind === 'delete' && <del className="text-del decoration-1">remove {m.where}</del>}
                           {m.kind === 'update' && <><span className="text-ink-2">{told(m.col)} on {m.where}:  </span><del className="text-del decoration-1">{told(m.from, 80)}</del> <ins className="text-edit no-underline">{told(m.to, 80)}</ins></>}
                         </span>
-                        <button data-undo className="btn-ghost font-sans text-body" onClick={() => { if (blocked()) return; record(); m.revert() }} aria-label={`Undo change to ${m.where}${m.col ? `, column ${m.col}` : ''}`}>Undo</button>
+                        <button data-undo className="btn-ghost font-sans text-body" onClick={removes(() => { if (blocked()) return; record(); m.revert() })} aria-label={`Undo change to ${m.where}${m.col ? `, column ${m.col}` : ''}`}>Undo</button>
                       </div>
                     ))}
                   </div>

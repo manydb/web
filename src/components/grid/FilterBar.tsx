@@ -7,6 +7,7 @@ import { cleaned as clean, noValue, RAW } from '../../utils/filters'
 import { copyText } from '../../utils/copy'
 import { latest } from '../../utils/latest'
 import { Icon } from '../shell/Icon'
+import { removes } from '../shell/Layer'
 import { PICK } from './ledger'
 
 const ANY = ''
@@ -79,7 +80,7 @@ export function FilterBar({ sid, obj, value, columns, operators, onApply, onExpo
             // on a phone the value has a line of its own, under the column and the operator
             <input className={`fb-value flex-1 min-w-0 ${f.Column === RAW ? 'max-w-[420px]' : 'max-w-[260px]'} max-[760px]:ml-5 max-[760px]:max-w-none max-[760px]:basis-[calc(100%-56px)]`} aria-label="Filter value" dir={f.Column === RAW ? undefined : 'auto'} value={f.Value} placeholder={f.Column === RAW ? 'e.g. age > 30 AND active' : 'value'} onChange={(e) => set(i, { Value: e.target.value, Enabled: true })} />
           ) : <span className="flex-1 min-w-0 max-w-[260px] max-[760px]:hidden" />}
-          <button className="btn-ghost btn-icon hover:text-del" aria-label="Remove this filter" title="Remove this filter" onClick={() => setDraft({ ...draft, Filters: draft.Filters.filter((_, j) => j !== i) })}><Icon n="x" /></button>
+          <button className="btn-ghost btn-icon hover:text-del" aria-label="Remove this filter" title="Remove this filter" onClick={removes(() => setDraft({ ...draft, Filters: draft.Filters.filter((_, j) => j !== i) }))}><Icon n="x" /></button>
         </div>
       ))}
       <div className="flex items-center gap-x-3.5 gap-y-1.5 flex-wrap mt-0.5">

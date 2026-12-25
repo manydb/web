@@ -9,6 +9,7 @@ import { chatTitle } from '../../utils/chats'
 import { Select } from '../shell/Select'
 import { msg } from '../shell/ui'
 import { Icon } from '../shell/Icon'
+import { removes } from '../shell/Layer'
 
 type Block = { sql: string; readOnly: boolean }
 type Msg = { role: 'user' | 'assistant'; content: string; blocks?: Block[] }
@@ -141,7 +142,7 @@ export function AssistantTab({ sid, onRun, notify, first }: { sid: string; onRun
             <div className="flex gap-1 mt-1 -mx-1.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 max-[760px]:opacity-100">
               <button className="btn-ghost" onClick={() => copyText(m.content).then(() => notify('Copied the message'), (e) => notify(String(e)))}>Copy</button>
               {m.role === 'user' && <button className="btn-ghost" disabled={busy} onClick={() => resend(i)}>Resend</button>}
-              <button className="btn-ghost" disabled={busy} onClick={() => setMsgs(msgs.filter((_, j) => j !== i))}>Delete</button>
+              <button className="btn-ghost" disabled={busy} onClick={removes(() => setMsgs(msgs.filter((_, j) => j !== i)))}>Delete</button>
             </div>
           </div>))}
         {busy && draft && <div className="max-w-[90ch]">{parts(draft).map((p, j) => p.code ? <pre key={j} className="my-2 p-2.5 overflow-auto text-small whitespace-pre-wrap border border-rule bg-panel rounded-lg">{p.text}</pre> : <p key={j} className="m-0 whitespace-pre-wrap">{p.text}</p>)}</div>}
